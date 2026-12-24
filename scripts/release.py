@@ -1,4 +1,4 @@
-"""Bump Video King version, rebuild VideoKing.exe + VideoKingSetup.exe, and tag a release."""
+"""Bump VideoKing version, rebuild VideoKing.exe + VideoKingSetup.exe, and tag a release."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-INIT_FILE = ROOT / "src" / "floating_vlc" / "__init__.py"
+INIT_FILE = ROOT / "src" / "videoking" / "__init__.py"
 ISS_FILE = ROOT / "scripts" / "VideoKing.iss"
 
 

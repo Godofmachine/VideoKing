@@ -241,7 +241,7 @@ def icon_close(color: str = "#dcdce4", size: int = 16) -> QIcon:
 
 
 def icon_video_king(size: int = 64) -> QIcon:
-    """Video King brand icon: sleek golden crown + play emblem."""
+    """VideoKing brand icon: sleek golden crown + play emblem."""
     pm, p = _canvas(size)
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QBrush(QColor("#1a1a22")))

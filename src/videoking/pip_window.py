@@ -587,7 +587,7 @@ class PiPWindow(QWidget):
     """Frameless, always-on-top floating PiP window with drag, resize, and hover controls."""
 
     exited = Signal()
-    EDGE_MARGIN = 10
+    EDGE_MARGIN = 12
 
     def __init__(self) -> None:
         super().__init__(
@@ -596,14 +596,15 @@ class PiPWindow(QWidget):
             | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint,
         )
-        self.setWindowTitle("Video King — PiP")
+        self.setWindowTitle("VideoKing — PiP")
         self.setMinimumSize(300, 170)
         self.resize(480, 270)
+        self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setStyleSheet("background-color: #0b0b0e; border: 1px solid #30303b;")
 
         self.layout_box = QVBoxLayout(self)
-        self.layout_box.setContentsMargins(1, 1, 1, 1)
+        self.layout_box.setContentsMargins(5, 5, 5, 5)
 
         self.overlay = PiPOverlay(self)
         self.overlay.expand_clicked.connect(self.exited.emit)
@@ -741,6 +742,19 @@ class PiPWindow(QWidget):
             self._start_geo = self.geometry()
         super().mousePressEvent(event)
 
+    def _update_cursor(self, pos: QPoint) -> None:
+        hit = self._hit_test(pos)
+        if hit in ("tl", "br"):
+            self.setCursor(Qt.CursorShape.SizeFDiagCursor)
+        elif hit in ("tr", "bl"):
+            self.setCursor(Qt.CursorShape.SizeBDiagCursor)
+        elif hit in ("l", "r"):
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+        elif hit in ("t", "b"):
+            self.setCursor(Qt.CursorShape.SizeVerCursor)
+        else:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._drag_pos is not None and self._start_geo is not None:
             delta = event.globalPosition().toPoint() - self._drag_pos
@@ -761,6 +775,8 @@ class PiPWindow(QWidget):
                 self.setGeometry(geo)
             else:
                 self.move(self._start_geo.topLeft() + delta)
+        else:
+            self._update_cursor(event.position().toPoint())
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:

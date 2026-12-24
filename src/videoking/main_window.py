@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import os
 import random
+import webbrowser
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
     QBrush,
@@ -69,6 +70,7 @@ from .icons import (
     icon_volume,
 )
 from . import __version__
+from .cineking_service import is_web_embed_url
 from .pip_window import (
     FullscreenOverlay,
     PiPWindow,
@@ -77,7 +79,7 @@ from .pip_window import (
     format_time_ms,
 )
 from .subtitle_service import SUBTITLE_EXTENSIONS, load_config, save_config
-from .updater import DEFAULT_UPDATE_SOURCE, UpdateDialog, _CheckWorker
+from .updater import UpdateDialog, get_update_manager
 from .vlc_engine import VLCEngine
 
 VIDEO_RATIO_PRESETS: list[tuple[str, Optional[str]]] = [
@@ -201,7 +203,7 @@ class _SeekSlider(QSlider):
 
 
 class _IdleBrandCanvas(QWidget):
-    """Video King centered golden crown + play emblem on a black canvas when idle."""
+    """VideoKing centered golden crown + play emblem on a black canvas when idle."""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -256,7 +258,7 @@ class _IdleBrandCanvas(QWidget):
             300,
             26,
             Qt.AlignmentFlag.AlignCenter,
-            "Video King",
+            "VideoKing",
         )
 
         font.setPointSize(9)
@@ -380,12 +382,28 @@ class _VlcVolumeRamp(QWidget):
         )
 
 
+class _SpeedComboBox(QComboBox):
+    """QComboBox with a crisp QPainter downward chevron instead of QSS border-hack."""
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(QColor("#d0d0dc"), 1.5)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        cx = self.width() - 9.0
+        cy = self.height() / 2.0 + 1.0
+        painter.drawPolyline([QPointF(cx - 3.5, cy - 2.0), QPointF(cx, cy + 1.8), QPointF(cx + 3.5, cy - 2.0)])
+
+
 class MainWindow(QMainWindow):
     """Primary VLC-style window hosting menus, video canvas, playlist, and transport bar."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Video King")
+        self.setWindowTitle("VideoKing")
         self.setWindowIcon(icon_video_king(64))
         self.resize(1020, 620)
         self.setAcceptDrops(True)
@@ -472,7 +490,7 @@ class MainWindow(QMainWindow):
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
 
-        # Sleek Video King Resume Playback Banner
+        # Sleek VideoKing Resume Playback Banner
         self.resume_banner = QWidget()
         self.resume_banner.setObjectName("resumeBanner")
         res_row = QHBoxLayout(self.resume_banner)
@@ -536,7 +554,7 @@ class MainWindow(QMainWindow):
         self.splitter.addWidget(self.playlist_panel)
         self.playlist_panel.hide()
 
-        # Center/Right video stack: Page 0 = Video King idle screen, Page 1 = LibVLC VideoSurface
+        # Center/Right video stack: Page 0 = VideoKing idle screen, Page 1 = LibVLC VideoSurface
         self.video_stack = QStackedWidget()
         self.idle_canvas = _IdleBrandCanvas()
         self.video_container = QWidget()
@@ -571,6 +589,18 @@ class MainWindow(QMainWindow):
         pip_ph_layout.addWidget(pip_ph_title)
         pip_ph_layout.addWidget(pip_ph_btn, 0, Qt.AlignmentFlag.AlignCenter)
         self.video_stack.addWidget(self.pip_placeholder)
+
+        # Page 3: Embedded Web Player for CineKing HTML/iframe streams (lazy QWebEngineView)
+        self.web_player_container = QWidget()
+        self.web_player_container.setStyleSheet("background-color: #0b0b0e;")
+        web_layout = QVBoxLayout(self.web_player_container)
+        web_layout.setContentsMargins(0, 0, 0, 0)
+        web_layout.setSpacing(0)
+
+        self._web_view = None
+        self._current_web_url: Optional[str] = None
+        self._web_view_host = web_layout
+        self.video_stack.addWidget(self.web_player_container)
 
         self.video_stack.setCurrentIndex(0)
         self.splitter.addWidget(self.video_stack)
@@ -664,8 +694,6 @@ class MainWindow(QMainWindow):
         self.eq_btn.setIcon(icon_equalizer())
         self.playlist_btn = QPushButton()
         self.playlist_btn.setIcon(icon_playlist())
-        self.snapshot_btn = QPushButton()
-        self.snapshot_btn.setIcon(icon_snapshot())
         self.sub_dl_btn = QPushButton("CC")
         self.sub_dl_btn.setObjectName("ccBtn")
         self.pip_btn = QPushButton(" PiP")
@@ -680,7 +708,6 @@ class MainWindow(QMainWindow):
             self.full_btn,
             self.eq_btn,
             self.playlist_btn,
-            self.snapshot_btn,
         ):
             b.setObjectName("iconBtn")
             b.setIconSize(QSize(13, 13))
@@ -694,7 +721,6 @@ class MainWindow(QMainWindow):
         self.full_btn.setToolTip("Fullscreen (F)")
         self.eq_btn.setToolTip("Adjustments and Effects (Ctrl+E)")
         self.playlist_btn.setToolTip("Toggle Playlist (L)")
-        self.snapshot_btn.setToolTip("Take Snapshot (Shift+S)")
         self.sub_dl_btn.setToolTip("Subtitles: Load file, switch track, or download (S / V)")
         self.pip_btn.setToolTip("Always-on-top Picture-in-Picture with Subtitles (P)")
 
@@ -705,15 +731,18 @@ class MainWindow(QMainWindow):
         self.full_btn.clicked.connect(self.toggle_fullscreen)
         self.eq_btn.clicked.connect(self.open_effects_dialog)
         self.playlist_btn.clicked.connect(self.toggle_playlist)
-        self.snapshot_btn.clicked.connect(self.take_snapshot)
         self.sub_dl_btn.clicked.connect(self._show_cc_menu)
         self.pip_btn.clicked.connect(self.enter_pip)
 
-        self.speed_combo = QComboBox()
+        self.speed_label = QLabel("Speed:")
+        self.speed_label.setObjectName("speedLabel")
+        self.speed_combo = _SpeedComboBox()
+        self.speed_combo.setObjectName("speedCombo")
+        self.speed_combo.setToolTip("Playback Speed ([ slower, ] faster, = 1.00x)")
         for rate in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0):
             self.speed_combo.addItem(f"{rate:.2f}x", rate)
         self.speed_combo.setCurrentIndex(2)
-        self.speed_combo.setFixedHeight(20)
+        self.speed_combo.setFixedHeight(22)
         self.speed_combo.currentIndexChanged.connect(self._on_speed_changed)
 
         self.mute_btn = QPushButton()
@@ -735,13 +764,13 @@ class MainWindow(QMainWindow):
             self.full_btn,
             self.eq_btn,
             self.playlist_btn,
-            self.snapshot_btn,
             self.sub_dl_btn,
             self.pip_btn,
         ):
             btn_row.addWidget(w)
 
         btn_row.addStretch(1)
+        btn_row.addWidget(self.speed_label)
         btn_row.addWidget(self.speed_combo)
         btn_row.addWidget(self.mute_btn)
         btn_row.addWidget(self.volume_ramp)
@@ -768,7 +797,7 @@ class MainWindow(QMainWindow):
         media_menu.addAction("Open Disc...", lambda: self.open_media_panel(1), QKeySequence("Ctrl+D"))
         media_menu.addAction("Open Network Stream...", lambda: self.open_media_panel(2), QKeySequence("Ctrl+N"))
         media_menu.addAction("Open Capture Device...", lambda: self.open_media_panel(3), QKeySequence("Ctrl+C"))
-        media_menu.addAction("Open from CineKing...", lambda: self.open_media_panel(4), QKeySequence("Ctrl+K"))
+        media_menu.addAction("Open Online Streams...", lambda: self.open_media_panel(4), QKeySequence("Ctrl+K"))
         media_menu.addAction("Open Location from clipboard", self.open_from_clipboard, QKeySequence("Ctrl+V"))
         self.recent_menu = media_menu.addMenu("Open Recent Media")
         self.recent_menu.aboutToShow.connect(self._populate_recent_menu)
@@ -920,7 +949,7 @@ class MainWindow(QMainWindow):
         help_menu = menu_bar.addMenu("&Help")
         help_menu.addAction("Check for Updates...", self.check_for_updates)
         help_menu.addSeparator()
-        help_menu.addAction("About Video King", self._show_about)
+        help_menu.addAction("About VideoKing", self._show_about)
 
     def _bind_shortcut(self, key: str, callback) -> None:
         QShortcut(QKeySequence(key), self, callback, context=Qt.ShortcutContext.WindowShortcut)
@@ -1172,11 +1201,21 @@ class MainWindow(QMainWindow):
             self._recent_media = self._recent_media[:15]
             self._persist_history()
 
+            if is_web_embed_url(source):
+                if self._is_pip:
+                    self.exit_pip()
+                self.engine.stop()
+                self._load_web_embed(source)
+                self.setWindowTitle("Online Stream - VideoKing")
+                self.statusBar().showMessage(f"Playing stream: {source}")
+                return
+
+            self._stop_web_embed()
             self.video_stack.setCurrentIndex(1)
             self.engine.bind_hwnd(int(self.video_surface.winId()))
             self.engine.load_media(source, auto_play=True)
             name = Path(source).name if "://" not in source else source
-            self.setWindowTitle(f"{name} - Video King")
+            self.setWindowTitle(f"{name} - VideoKing")
             self.statusBar().showMessage(name)
 
             saved_ms = self._saved_positions.get(source, 0)
@@ -1223,7 +1262,32 @@ class MainWindow(QMainWindow):
         if self._playlist_index + 1 < len(self._playlist):
             self._play_playlist_index(self._playlist_index + 1)
 
+    def _load_web_embed(self, url: str) -> None:
+        self._current_web_url = url
+        if self._web_view is None:
+            try:
+                from PySide6.QtWebEngineWidgets import QWebEngineView
+
+                self._web_view = QWebEngineView(self.web_player_container)
+                self._web_view_host.addWidget(self._web_view, 1)
+            except Exception as exc:
+                self.statusBar().showMessage(f"Web player unavailable ({exc}); opening in browser", 5000)
+                webbrowser.open(url)
+                return
+        self.video_stack.setCurrentIndex(3)
+        self._web_view.setUrl(QUrl(url))
+
+    def _stop_web_embed(self) -> None:
+        self._current_web_url = None
+        if self._web_view is not None:
+            self._web_view.setUrl(QUrl("about:blank"))
+
+    def _open_web_in_browser(self) -> None:
+        if self._current_web_url:
+            webbrowser.open(self._current_web_url)
+
     def stop_playback(self) -> None:
+        self._stop_web_embed()
         self.engine.stop()
         if not self._is_pip:
             self.video_stack.setCurrentIndex(0)
@@ -1501,7 +1565,7 @@ class MainWindow(QMainWindow):
         else:
             self.playlist_panel.setParent(None)
             self.playlist_panel.setWindowFlags(Qt.WindowType.Window)
-            self.playlist_panel.setWindowTitle("Playlist — Video King")
+            self.playlist_panel.setWindowTitle("Playlist — VideoKing")
             self.playlist_panel.resize(340, 460)
         self.playlist_panel.show()
 
@@ -1778,14 +1842,15 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(msg, 2500)
 
     def _background_update_check(self) -> None:
-        self._bg_update_worker = _CheckWorker(DEFAULT_UPDATE_SOURCE)
-        self._bg_update_worker.finished_ok.connect(self._on_bg_update_found)
-        self._bg_update_worker.start()
+        mgr = get_update_manager()
+        mgr.state_changed.connect(self._on_bg_update_state)
+        mgr.check_for_updates()
 
-    def _on_bg_update_found(self, info) -> None:
-        if info.has_update and info.download_url:
+    def _on_bg_update_state(self) -> None:
+        mgr = get_update_manager()
+        if mgr.state == "available" and mgr.info and mgr.info.download_url:
             self.statusBar().showMessage(
-                f"VideoKing {info.latest_version} available — open Help → Check for Updates to install",
+                f"VideoKing {mgr.info.latest_version} available — open Help → Check for Updates to install",
                 10000,
             )
 
@@ -1796,8 +1861,8 @@ class MainWindow(QMainWindow):
     def _show_about(self) -> None:
         QMessageBox.about(
             self,
-            "About Video King",
-            f"Video King {__version__}\n"
+            "About VideoKing",
+            f"VideoKing {__version__}\n"
             "Created by Blueking (BlueKing Studios)\n\n"
             "Powered by LibVLC & PySide6.\n"
             "Includes always-on-top Picture-in-Picture with subtitles, "
@@ -1872,7 +1937,7 @@ class MainWindow(QMainWindow):
                 self.fs_overlay.raise_()
         else:
             self._fs_idle_ticks += 1
-            if self._fs_idle_ticks >= 25 and self.fs_overlay.isVisible():
+            if self._fs_idle_ticks >= 14 and self.fs_overlay.isVisible():
                 self.fs_overlay.hide()
 
     def toggle_fullscreen(self) -> None:
@@ -1935,6 +2000,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._save_current_position()
+        self._stop_web_embed()
         self._ui_timer.stop()
         self._fs_hover_timer.stop()
         self.fs_overlay.hide()

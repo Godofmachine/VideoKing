@@ -254,6 +254,49 @@ QSlider::handle:horizontal:hover {
     margin: -3px 0;
     border-radius: 5px;
 }
+QLabel#speedLabel {
+    color: #9a9aac;
+    font-size: 11px;
+    font-weight: 600;
+    background: transparent;
+    padding-right: 2px;
+}
+QComboBox#speedCombo {
+    background-color: #23232c;
+    color: #ececf1;
+    border: 1px solid #383846;
+    border-radius: 5px;
+    padding: 1px 18px 1px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    min-width: 58px;
+}
+QComboBox#speedCombo:hover {
+    background-color: #2d2d38;
+    border-color: #e86a17;
+}
+QComboBox#speedCombo::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 16px;
+    border-left: 1px solid #383846;
+    border-top-right-radius: 5px;
+    border-bottom-right-radius: 5px;
+}
+QComboBox#speedCombo::down-arrow {
+    image: none;
+    border: none;
+    width: 0px;
+    height: 0px;
+}
+QComboBox#speedCombo QAbstractItemView {
+    background-color: #1f1f26;
+    color: #ececf1;
+    border: 1px solid #383846;
+    selection-background-color: #e86a17;
+    selection-color: #ffffff;
+    outline: 0;
+}
 QStatusBar {
     background-color: #141418;
     color: #8c8c9c;
@@ -317,7 +360,7 @@ def main() -> int:
         pass
 
     app = QApplication(sys.argv)
-    app.setApplicationName("Video King")
+    app.setApplicationName("VideoKing")
     app.setWindowIcon(icon_video_king(64))
     app.setStyleSheet(VLC_STYLESHEET)
 

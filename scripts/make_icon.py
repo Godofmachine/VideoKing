@@ -14,7 +14,7 @@ from PIL import Image
 from PySide6.QtCore import QBuffer, QIODevice
 from PySide6.QtWidgets import QApplication
 
-from floating_vlc.icons import icon_video_king
+from videoking.icons import icon_video_king
 
 
 def build_ico(dest: Path) -> None:

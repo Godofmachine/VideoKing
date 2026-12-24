@@ -1,4 +1,4 @@
-"""Package Video King into a fast-loading standalone Windows .exe using PyInstaller."""
+"""Package VideoKing into a fast-loading standalone Windows .exe using PyInstaller."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ENTRY = ROOT / "src" / "floating_vlc" / "__main__.py"
+ENTRY = ROOT / "src" / "videoking" / "__main__.py"
 LIBVLC = ROOT / "vendor" / "libvlc"
 MODELS = ROOT / "vendor" / "models"
 ICON_PATH = ROOT / "assets" / "video_king.ico"

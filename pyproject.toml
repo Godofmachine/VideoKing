@@ -1,5 +1,5 @@
 [project]
-name = "floating-vlc"
+name = "videoking"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -15,8 +15,8 @@ dependencies = [
 ]
 
 [project.scripts]
-video-king = "floating_vlc.app:main"
-floating-vlc = "floating_vlc.app:main"
+videoking = "videoking.app:main"
+video-king = "videoking.app:main"
 
 [build-system]
 requires = ["uv_build>=0.12.23,<0.13.0"]

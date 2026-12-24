@@ -1,4 +1,4 @@
-name: Build & Release Video King
+name: Build & Release VideoKing
 
 on:
   push:
@@ -43,7 +43,7 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ github.ref_name }}".TrimStart('v', 'V')
-          (Get-Content "src/floating_vlc/__init__.py") -replace '__version__\s*=\s*"[^"]+"', "__version__ = `"$ver`"" | Set-Content "src/floating_vlc/__init__.py"
+          (Get-Content "src/videoking/__init__.py") -replace '__version__\s*=\s*"[^"]+"', "__version__ = `"$ver`"" | Set-Content "src/videoking/__init__.py"
           (Get-Content "scripts/VideoKing.iss") -replace 'AppVersion=.*', "AppVersion=$ver" | Set-Content "scripts/VideoKing.iss"
           Write-Host "Stamped version: $ver"
 

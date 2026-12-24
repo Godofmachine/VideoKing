@@ -11,9 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from PySide6.QtWidgets import QApplication
 
-from floating_vlc.effects_dialog import EffectsDialog
-from floating_vlc.main_window import MainWindow
-from floating_vlc.subtitle_service import SubtitleService, parse_media_query
+from videoking.effects_dialog import EffectsDialog
+from videoking.main_window import MainWindow
+from videoking.subtitle_service import SubtitleService, parse_media_query
 
 
 class SmokeTests(unittest.TestCase):

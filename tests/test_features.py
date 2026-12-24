@@ -19,18 +19,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
-import floating_vlc.subtitle_service as sub_svc
-from floating_vlc.effects_dialog import EffectsDialog
-from floating_vlc.main_window import MainWindow
-from floating_vlc.open_media_dialog import OpenMediaDialog
-from floating_vlc.subtitle_dialog import SubtitleDialog
-from floating_vlc.subtitle_service import (
+import videoking.subtitle_service as sub_svc
+from videoking.effects_dialog import EffectsDialog
+from videoking.main_window import MainWindow
+from videoking.open_media_dialog import OpenMediaDialog
+from videoking.subtitle_dialog import SubtitleDialog
+from videoking.subtitle_service import (
     SubtitleResult,
     SubtitleService,
     compute_opensubtitles_hash,
     parse_media_query,
 )
-from floating_vlc.vlc_engine import VLCEngine
+from videoking.vlc_engine import VLCEngine
 
 
 def _create_test_wav(path: Path, duration_sec: float = 2.0) -> None:
@@ -156,7 +156,7 @@ class FeatureTests(unittest.TestCase):
         self.assertIn("Hello", saved.read_text(encoding="utf-8"))
 
     def test_autosync_recovers_known_offset(self) -> None:
-        from floating_vlc.autosync_service import (
+        from videoking.autosync_service import (
             compute_silero_vad_weights,
             compute_speech_weights,
             find_best_offset_ms,
@@ -203,7 +203,7 @@ class FeatureTests(unittest.TestCase):
 
     def test_autosync_end_to_end_with_wav_and_srt(self) -> None:
         import math
-        from floating_vlc.autosync_service import auto_sync_subtitles
+        from videoking.autosync_service import auto_sync_subtitles
 
         # Build a 20s WAV with speech-band (220Hz + 440Hz + 880Hz) bursts
         sr = 16000
@@ -238,7 +238,7 @@ class FeatureTests(unittest.TestCase):
             lines.append(f"{idx}\n00:00:{s0//1000:02d},{s0%1000:03d} --> 00:00:{e0//1000:02d},{e0%1000:03d}\nLine {idx}\n")
         srt_file.write_text("\n".join(lines), encoding="utf-8")
 
-        from floating_vlc.autosync_service import (
+        from videoking.autosync_service import (
             compute_speech_weights,
             extract_pcm_window,
             find_best_offset_ms,
@@ -389,11 +389,20 @@ class FeatureTests(unittest.TestCase):
             win.set_always_on_top(False)
             win.clear_playlist()
             self.assertEqual(len(win._playlist), 0)
+            self.assertFalse(hasattr(win, "snapshot_btn"))
+            self.assertEqual(win.speed_label.text(), "Speed:")
         finally:
             win.close()
 
     def test_updater_version_and_github_check(self) -> None:
-        from floating_vlc.updater import check_for_updates, is_newer_version, parse_version
+        from videoking.updater import (
+            UpdateDialog,
+            UpdateInfo,
+            check_for_updates,
+            get_update_manager,
+            is_newer_version,
+            parse_version,
+        )
 
         self.assertEqual(parse_version("v0.2.1"), (0, 2, 1))
         self.assertTrue(is_newer_version("v0.2.0", "0.1.0"))
@@ -412,11 +421,53 @@ class FeatureTests(unittest.TestCase):
                 }
             ],
         }
-        with patch("floating_vlc.updater.requests.get", return_value=fake_resp):
+        with patch("videoking.updater.requests.get", return_value=fake_resp):
             info = check_for_updates("Godofmachine/VideoKing", current_version="0.1.0")
         self.assertTrue(info.has_update)
         self.assertEqual(info.latest_version, "0.2.0")
         self.assertEqual(info.download_url, "https://example.com/VideoKingSetup.exe")
+
+        # UpdateDialog preserves ongoing background download state across close/reopen
+        mgr = get_update_manager()
+        mgr.state = "downloading"
+        mgr.info = info
+        mgr.progress = 42
+        mgr.status_text = "Downloading VideoKing 0.2.0 in background..."
+        dlg1 = UpdateDialog()
+        self.assertEqual(dlg1.progress_bar.value(), 42)
+        self.assertFalse(dlg1.install_btn.isEnabled())
+        dlg1.close()
+
+        mgr._on_dl_progress(77)
+        dlg2 = UpdateDialog()
+        self.assertEqual(dlg2.progress_bar.value(), 77)
+        self.assertIn("background", dlg2.status_label.text())
+        dlg2.close()
+        mgr.state = "idle"
+        mgr.info = None
+        mgr.progress = 0
+
+    def test_cineking_embed_and_stream_resolution(self) -> None:
+        from videoking.cineking_service import (
+            get_embed_url,
+            is_web_embed_url,
+            parse_cineking_url,
+        )
+
+        movie_url = get_embed_url("movie", "550", provider="vidapi")
+        self.assertEqual(movie_url, "https://vaplayer.ru/embed/movie/550")
+        self.assertTrue(is_web_embed_url(movie_url))
+
+        tv_url = get_embed_url("tv", "1399", season=2, episode=5, provider="multiembed")
+        self.assertEqual(tv_url, "https://multiembed.mov/?video_id=1399&tmdb=1&s=2&e=5")
+        self.assertTrue(is_web_embed_url(tv_url))
+
+        resolved = parse_cineking_url("https://cine-king.vercel.app/watch/tv/1399?s=2&e=5")
+        self.assertEqual(resolved, "https://vaplayer.ru/embed/tv/1399/2/5")
+
+        hls = "https://example.com/live/stream.m3u8"
+        self.assertEqual(parse_cineking_url(hls), hls)
+        self.assertFalse(is_web_embed_url(hls))
 
 
 if __name__ == "__main__":

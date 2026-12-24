@@ -27,7 +27,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .cineking_service import CineKingItem, CineKingService, parse_cineking_url
+from .cineking_service import (
+    STREAM_PROVIDERS,
+    CineKingItem,
+    CineKingService,
+    get_embed_url,
+    parse_cineking_url,
+)
 
 
 class _CineKingSearchWorker(QThread):
@@ -171,7 +177,7 @@ class OpenMediaDialog(QDialog):
         ck_layout = QVBoxLayout(ck_tab)
         ck_search_row = QHBoxLayout()
         self.ck_query = QLineEdit()
-        self.ck_query.setPlaceholderText("Search CineKing movies, series, sports, or paste stream/CineKing URL...")
+        self.ck_query.setPlaceholderText("Search movies, series, live sports, or paste stream URL...")
         self.ck_query.returnPressed.connect(self.search_cineking)
         self.ck_mode = QComboBox()
         self.ck_mode.addItems(["All", "Movies & TV", "Live Sports"])
@@ -183,18 +189,41 @@ class OpenMediaDialog(QDialog):
         ck_layout.addLayout(ck_search_row)
 
         self.ck_list = QListWidget()
+        self.ck_list.currentRowChanged.connect(self._on_ck_row_changed)
         self.ck_list.itemDoubleClicked.connect(lambda _: self._accept_selection())
         ck_layout.addWidget(self.ck_list, 1)
 
+        ck_opts_row = QHBoxLayout()
+        ck_opts_row.addWidget(QLabel("Player Engine:"))
+        self.ck_provider = QComboBox()
+        for pid, pname in STREAM_PROVIDERS:
+            self.ck_provider.addItem(pname, pid)
+        ck_opts_row.addWidget(self.ck_provider)
+        ck_opts_row.addSpacing(10)
+        ck_opts_row.addWidget(QLabel("Season:"))
+        self.ck_season = QSpinBox()
+        self.ck_season.setRange(1, 99)
+        self.ck_season.setValue(1)
+        self.ck_season.setEnabled(False)
+        ck_opts_row.addWidget(self.ck_season)
+        ck_opts_row.addWidget(QLabel("Episode:"))
+        self.ck_episode = QSpinBox()
+        self.ck_episode.setRange(1, 999)
+        self.ck_episode.setValue(1)
+        self.ck_episode.setEnabled(False)
+        ck_opts_row.addWidget(self.ck_episode)
+        ck_opts_row.addStretch(1)
+        ck_layout.addLayout(ck_opts_row)
+
         ck_bottom = QHBoxLayout()
-        self.ck_status = QLabel("Search CineKing catalog or Live Sports, or paste a stream URL.")
+        self.ck_status = QLabel("Search Movies & TV or Live Sports, or paste a stream URL.")
         self.ck_status.setStyleSheet("color: #9e9eae; font-size: 11px;")
         self.ck_copy_btn = QPushButton("Copy Link")
         self.ck_copy_btn.clicked.connect(self._copy_cineking_link)
         ck_bottom.addWidget(self.ck_status, 1)
         ck_bottom.addWidget(self.ck_copy_btn)
         ck_layout.addLayout(ck_bottom)
-        self.tabs.addTab(ck_tab, "CineKing")
+        self.tabs.addTab(ck_tab, "Online Streams")
 
         if 0 <= initial_tab < self.tabs.count():
             self.tabs.setCurrentIndex(initial_tab)
@@ -224,7 +253,7 @@ class OpenMediaDialog(QDialog):
                 self.accept()
             return
         self.ck_search_btn.setEnabled(False)
-        self.ck_status.setText("Searching CineKing...")
+        self.ck_status.setText("Searching Online Streams...")
         self.ck_list.clear()
         self._ck_worker = _CineKingSearchWorker(self._cineking_service, q, mode)
         self._ck_worker.finished_ok.connect(self._on_ck_results)
@@ -237,17 +266,32 @@ class OpenMediaDialog(QDialog):
         self.ck_list.clear()
         for item in items:
             self.ck_list.addItem(QListWidgetItem(f"{item.title}   —   {item.subtitle}"))
-        self.ck_status.setText(f"Found {len(items)} result(s)." if items else "No CineKing matches found.")
+        self.ck_status.setText(f"Found {len(items)} result(s)." if items else "No matches found.")
 
     def _on_ck_error(self, err: str) -> None:
         self.ck_search_btn.setEnabled(True)
-        self.ck_status.setText(f"CineKing search error: {err}")
+        self.ck_status.setText(f"Search error: {err}")
+
+    def _on_ck_row_changed(self, row: int) -> None:
+        is_tv = 0 <= row < len(self._ck_results) and self._ck_results[row].media_type == "tv"
+        self.ck_season.setEnabled(is_tv)
+        self.ck_episode.setEnabled(is_tv)
 
     def _copy_cineking_link(self) -> None:
         row = self.ck_list.currentRow()
         if 0 <= row < len(self._ck_results):
             item = self._ck_results[row]
-            link = item.stream_url or item.web_url or ""
+            if item.media_type in ("movie", "tv"):
+                provider = str(self.ck_provider.currentData() or "vidapi")
+                link = get_embed_url(
+                    item.media_type,
+                    item.item_id,
+                    season=self.ck_season.value(),
+                    episode=self.ck_episode.value(),
+                    provider=provider,
+                )
+            else:
+                link = item.stream_url or item.web_url or ""
             if link:
                 QApplication.clipboard().setText(link)
                 self.ck_status.setText(f"Copied: {link}")
@@ -288,22 +332,32 @@ class OpenMediaDialog(QDialog):
         elif tab == 2:
             url = self.net_url.currentText().strip()
             if url:
-                self.selected_sources = [url]
+                resolved = parse_cineking_url(url)
+                self.selected_sources = [resolved or url]
         elif tab == 3:
             self.selected_sources = [str(self.cap_mode.currentData())]
         elif tab == 4:
             q = self.ck_query.text().strip()
+            provider = str(self.ck_provider.currentData() or "vidapi")
             row = self.ck_list.currentRow()
             if 0 <= row < len(self._ck_results):
                 item = self._ck_results[row]
-                if item.stream_url and any(ext in item.stream_url.lower() for ext in (".m3u8", ".mp4", ".ts")):
+                if item.media_type == "sport" and item.stream_url:
                     self.selected_sources = [item.stream_url]
-                elif item.web_url:
-                    webbrowser.open(item.web_url)
-                    self.reject()
-                    return
+                elif item.media_type in ("movie", "tv"):
+                    self.selected_sources = [
+                        get_embed_url(
+                            item.media_type,
+                            item.item_id,
+                            season=self.ck_season.value(),
+                            episode=self.ck_episode.value(),
+                            provider=provider,
+                        )
+                    ]
+                elif item.stream_url:
+                    self.selected_sources = [item.stream_url]
             elif q.startswith("http://") or q.startswith("https://"):
-                resolved = parse_cineking_url(q)
+                resolved = parse_cineking_url(q, provider=provider)
                 if resolved:
                     self.selected_sources = [resolved]
 
