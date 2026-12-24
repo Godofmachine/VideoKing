@@ -1,0 +1,1929 @@
+"""Main desktop window styled closely after VLC Media Player."""
+
+from __future__ import annotations
+
+import random
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import (
+    QAction,
+    QBrush,
+    QColor,
+    QCursor,
+    QDragEnterEvent,
+    QDropEvent,
+    QFont,
+    QKeySequence,
+    QLinearGradient,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPolygonF,
+    QShortcut,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSlider,
+    QSpinBox,
+    QSplitter,
+    QStackedWidget,
+    QToolTip,
+    QLineEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .icons import (
+    icon_ab_loop,
+    icon_equalizer,
+    icon_frame_step,
+    icon_fullscreen,
+    icon_next,
+    icon_pause,
+    icon_pip,
+    icon_play,
+    icon_playlist,
+    icon_prev,
+    icon_record,
+    icon_snapshot,
+    icon_stop,
+    icon_video_king,
+    icon_volume,
+)
+from . import __version__
+from .pip_window import (
+    FullscreenOverlay,
+    PiPWindow,
+    VideoOSD,
+    VideoSurface,
+    format_time_ms,
+)
+from .subtitle_service import SUBTITLE_EXTENSIONS, load_config, save_config
+from .updater import UpdateDialog
+from .vlc_engine import VLCEngine
+
+VIDEO_RATIO_PRESETS: list[tuple[str, Optional[str]]] = [
+    ("Default", None),
+    ("16:9", "16:9"),
+    ("4:3", "4:3"),
+    ("1:1", "1:1"),
+    ("16:10", "16:10"),
+    ("2.21:1", "221:100"),
+    ("2.35:1", "235:100"),
+    ("2.39:1", "239:100"),
+    ("5:4", "5:4"),
+]
+VIDEO_FILTER = (
+    "Media Files (*.mp4 *.mkv *.avi *.mov *.wmv *.flv *.webm *.m4v *.ts *.mp3 *.flac *.wav);;"
+    "All Files (*.*)"
+)
+SUBTITLE_FILTER = "Subtitle Files (*.srt *.ass *.ssa *.vtt *.sub);;All Files (*.*)"
+
+
+class _SeekTooltip(QWidget):
+    """VLC-style speech-bubble time tooltip with a downward pointer arrow."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            None,
+            Qt.WindowType.ToolTip
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint,
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._text = "00:00"
+        self.resize(52, 26)
+
+    def show_time(self, global_x: int, global_top_y: int, text: str) -> None:
+        self._text = text
+        fm = self.fontMetrics()
+        w = max(44, fm.horizontalAdvance(text) + 14)
+        h = 26
+        self.resize(w, h)
+        self.move(global_x - w // 2, global_top_y - h - 2)
+        self.show()
+        self.raise_()
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        body_h = h - 5
+        cx = w / 2.0
+
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(0.5, 0.5, w - 1, body_h - 1), 4, 4)
+        arrow = QPolygonF(
+            [
+                QPointF(cx - 4, body_h - 1),
+                QPointF(cx + 4, body_h - 1),
+                QPointF(cx, h - 0.5),
+            ]
+        )
+        p.setPen(QPen(QColor("#d0d0d8"), 1))
+        p.setBrush(QBrush(QColor("#f4f4f6")))
+        p.drawPath(path)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPolygon(arrow)
+
+        p.setPen(QPen(QColor("#141418")))
+        p.drawText(QRectF(0, 0, w, body_h), Qt.AlignmentFlag.AlignCenter, self._text)
+
+
+class _SeekSlider(QSlider):
+    """VLC-style seek slider: click-to-jump and speech-bubble time tooltip on hover/drag."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._tooltip = _SeekTooltip()
+
+    def _value_at_x(self, x: float) -> int:
+        w = max(1.0, float(self.width()))
+        ratio = max(0.0, min(1.0, x / w))
+        return int(round(self.minimum() + ratio * (self.maximum() - self.minimum())))
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.maximum() > 0:
+            val = self._value_at_x(event.position().x())
+            self.setValue(val)
+            self.sliderPressed.emit()
+            self.sliderMoved.emit(val)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self.maximum() > 0:
+            x = max(0, min(self.width(), int(event.position().x())))
+            val = self._value_at_x(x)
+            gp = self.mapToGlobal(QPoint(x, 0))
+            self._tooltip.show_time(gp.x(), gp.y(), format_time_ms(val))
+            if event.buttons() & Qt.MouseButton.LeftButton:
+                self.setValue(val)
+                self.sliderMoved.emit(val)
+                event.accept()
+                return
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._tooltip.hide()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.maximum() > 0:
+            self.sliderReleased.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
+class _IdleBrandCanvas(QWidget):
+    """Video King centered golden crown + play emblem on a black canvas when idle."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setStyleSheet("background-color: #000000;")
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), QColor("#000000"))
+
+        cx = self.width() / 2
+        cy = self.height() / 2 - 12
+
+        # Royal golden crown
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor("#f59e0b")))
+        crown = QPolygonF(
+            [
+                QPointF(cx - 42, cy + 20),
+                QPointF(cx - 48, cy - 22),
+                QPointF(cx - 22, cy - 4),
+                QPointF(cx, cy - 36),
+                QPointF(cx + 22, cy - 4),
+                QPointF(cx + 48, cy - 22),
+                QPointF(cx + 42, cy + 20),
+            ]
+        )
+        painter.drawPolygon(crown)
+        painter.drawRoundedRect(QRectF(cx - 42, cy + 26, 84, 10), 4, 4)
+
+        # Play triangle inside crown
+        painter.setBrush(QBrush(QColor("#000000")))
+        painter.drawPolygon(
+            QPolygonF(
+                [
+                    QPointF(cx - 8, cy - 10),
+                    QPointF(cx + 14, cy + 4),
+                    QPointF(cx - 8, cy + 18),
+                ]
+            )
+        )
+
+        # Brand title + subtle hint
+        painter.setPen(QPen(QColor("#e8e8f0")))
+        font = painter.font()
+        font.setPointSize(13)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.drawText(
+            int(cx - 150),
+            int(cy + 46),
+            300,
+            26,
+            Qt.AlignmentFlag.AlignCenter,
+            "Video King",
+        )
+
+        font.setPointSize(9)
+        font.setBold(False)
+        painter.setFont(font)
+        painter.setPen(QPen(QColor("#666672")))
+        painter.drawText(
+            int(cx - 150),
+            int(cy + 72),
+            300,
+            22,
+            Qt.AlignmentFlag.AlignCenter,
+            "Drop media here or press Ctrl+O",
+        )
+
+
+class _VlcVolumeRamp(QWidget):
+    """Modernized VLC-style diagonal wedge volume slider with percentage."""
+
+    volume_changed = Signal(int)
+
+    def __init__(self, initial: int = 80, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._volume = initial
+        self._muted = False
+        self._dragging = False
+        self.setFixedSize(104, 22)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def set_volume(self, value: int) -> None:
+        self._volume = max(0, min(200, int(value)))
+        self.update()
+
+    def set_muted(self, muted: bool) -> None:
+        self._muted = muted
+        self.update()
+
+    def _set_from_x(self, x: float) -> None:
+        pad = 6.0
+        usable = max(1.0, self.width() - pad * 2)
+        ratio = max(0.0, min(1.0, (x - pad) / usable))
+        new_vol = int(round(ratio * 125))
+        if new_vol != self._volume:
+            self._volume = new_vol
+            self.volume_changed.emit(new_vol)
+            self.update()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._dragging = True
+            self._set_from_x(event.position().x())
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._dragging:
+            self._set_from_x(event.position().x())
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        self._dragging = False
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        pad_x = 6.0
+        w = self.width() - pad_x * 2
+        base_y = self.height() - 3.0
+        top_y = 5.0
+
+        # Background wedge triangle (sleek VLC-style ramp)
+        wedge = QPolygonF(
+            [
+                QPointF(pad_x, base_y),
+                QPointF(pad_x + w, base_y),
+                QPointF(pad_x + w, top_y),
+            ]
+        )
+        painter.setPen(
+            QPen(
+                QColor("#383846"),
+                1.0,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
+        painter.setBrush(QBrush(QColor("#1c1c24")))
+        painter.drawPolygon(wedge)
+
+        # Filled active portion clipped to the wedge
+        if not self._muted and self._volume > 0:
+            ratio = min(125, self._volume) / 125.0
+            fill_w = w * ratio
+            clip_path = QPainterPath()
+            clip_path.addPolygon(wedge)
+            painter.save()
+            painter.setClipPath(clip_path)
+
+            grad = QLinearGradient(pad_x, 0, pad_x + w, 0)
+            grad.setColorAt(0.0, QColor("#f59e0b"))
+            grad.setColorAt(0.78, QColor("#ff7a1a"))
+            grad.setColorAt(1.0, QColor("#ef4444"))
+            painter.fillRect(QRectF(pad_x, 0, fill_w, self.height()), QBrush(grad))
+
+            # Crisp edge indicator at current volume
+            edge_x = pad_x + fill_w
+            painter.setPen(QPen(QColor("#ffffff"), 1.5))
+            painter.drawLine(QPointF(edge_x, top_y), QPointF(edge_x, base_y))
+            painter.restore()
+
+        # Compact percentage text in top-left of ramp
+        font = painter.font()
+        font.setPointSizeF(7.2)
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        painter.setPen(QPen(QColor("#ef4444" if self._muted else "#c4c4d0")))
+        text = "Mute" if self._muted else f"{self._volume}%"
+        painter.drawText(
+            QRectF(pad_x, 0, w - 2, 12),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+            text,
+        )
+
+
+class MainWindow(QMainWindow):
+    """Primary VLC-style window hosting menus, video canvas, playlist, and transport bar."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("Video King")
+        self.setWindowIcon(icon_video_king(64))
+        self.resize(1020, 620)
+        self.setAcceptDrops(True)
+
+        self.engine = VLCEngine()
+        self.video_surface = VideoSurface()
+        self.video_surface.double_clicked.connect(self.toggle_fullscreen)
+
+        self.pip_window = PiPWindow()
+        self.osd = VideoOSD()
+        self.fs_overlay = FullscreenOverlay(self)
+        self.fs_overlay.play_pause_clicked.connect(self.toggle_play)
+        self.fs_overlay.prev_clicked.connect(self.play_previous)
+        self.fs_overlay.stop_clicked.connect(self.stop_playback)
+        self.fs_overlay.next_clicked.connect(self.play_next)
+        self.fs_overlay.exit_fullscreen_clicked.connect(self.toggle_fullscreen)
+        self.fs_overlay.subtitle_clicked.connect(self.cycle_subtitle_or_download)
+        self.fs_overlay.pip_clicked.connect(self.enter_pip)
+        self.fs_overlay.mute_clicked.connect(self.toggle_mute)
+        self.fs_overlay.seek_requested.connect(self.engine.seek_ms)
+        self.fs_overlay.volume_changed.connect(self._on_volume_changed)
+
+        self._fs_last_cursor = QCursor.pos()
+        self._fs_idle_ticks = 0
+        self._fs_hover_timer = QTimer(self)
+        self._fs_hover_timer.setInterval(120)
+        self._fs_hover_timer.timeout.connect(self._check_fullscreen_hover)
+
+        self.pip_window.exited.connect(self.exit_pip)
+        self.pip_window.overlay.play_pause_clicked.connect(self.toggle_play)
+        self.pip_window.overlay.seek_requested.connect(self.engine.seek_ms)
+        self.pip_window.overlay.skip_requested.connect(self.engine.seek_relative_ms)
+        self.pip_window.overlay.mute_clicked.connect(self.toggle_mute)
+        self.pip_window.overlay.subtitle_cycle_clicked.connect(self.cycle_subtitle_or_download)
+
+        self._is_pip = False
+        self._was_maximized_before_fs = False
+        self._is_seeking = False
+        self._last_scrub_ts = 0.0
+        self._show_remaining_time = True
+        self._minimal_mode = False
+        self._docked_playlist = True
+        self._playlist_view_mode = "List"
+        self._deint_state = "auto"
+        self._deint_mode: Optional[str] = "yadif"
+        self._log_lines: list[str] = []
+        self._quit_at_end = False
+        self._repeat_mode = "off"  # "off" | "one" | "all"
+        self._shuffle = False
+        self._ab_start_ms: Optional[int] = None
+        self._ab_end_ms: Optional[int] = None
+        self._aspect_idx = 0
+        self._crop_idx = 0
+        cfg = load_config()
+        self._recent_media: list[str] = list(cfg.get("recent_media", []))
+        self._saved_positions: dict[str, int] = dict(cfg.get("playback_positions", {}))
+        self._pending_resume_ms: Optional[int] = None
+        self._active_srt_path: Optional[str] = None
+        self._autosync_worker: Optional[QThread] = None
+        self._bookmarks: list[tuple[str, int]] = []
+        self._playlist: list[str] = []
+        self._playlist_index: int = -1
+
+        self._build_ui()
+        self._build_menus()
+        self._build_shortcuts()
+
+        self.engine.bind_hwnd(int(self.video_surface.winId()))
+
+        self._ui_timer = QTimer(self)
+        self._ui_timer.setInterval(200)
+        self._ui_timer.timeout.connect(self._sync_ui)
+        self._ui_timer.start()
+
+    # --- UI Construction (VLC Layout) ---
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        self.setCentralWidget(central)
+        root_layout = QVBoxLayout(central)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        # Sleek Video King Resume Playback Banner
+        self.resume_banner = QWidget()
+        self.resume_banner.setObjectName("resumeBanner")
+        res_row = QHBoxLayout(self.resume_banner)
+        res_row.setContentsMargins(16, 6, 14, 6)
+        res_row.setSpacing(10)
+        self.resume_label = QLabel("Do you want to restart the playback where left off?")
+        self.resume_label.setObjectName("resumeLabel")
+        self.resume_continue_btn = QPushButton("Continue")
+        self.resume_continue_btn.setObjectName("resumeContinueBtn")
+        self.resume_continue_btn.setFixedHeight(26)
+        self.resume_continue_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.resume_continue_btn.clicked.connect(self._continue_playback)
+        self.resume_close_btn = QPushButton("✕")
+        self.resume_close_btn.setObjectName("resumeCloseBtn")
+        self.resume_close_btn.setFixedSize(26, 26)
+        self.resume_close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.resume_close_btn.clicked.connect(self.resume_banner.hide)
+        res_row.addWidget(self.resume_label, 1)
+        res_row.addWidget(self.resume_continue_btn)
+        res_row.addWidget(self.resume_close_btn)
+        self.resume_banner.hide()
+        root_layout.addWidget(self.resume_banner)
+
+        self._resume_hide_timer = QTimer(self)
+        self._resume_hide_timer.setSingleShot(True)
+        self._resume_hide_timer.timeout.connect(self.resume_banner.hide)
+
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        root_layout.addWidget(self.splitter, 1)
+
+        # Left: Collapsible Playlist & Media Library Panel (with My Videos / Music / Pictures + Search)
+        self.playlist_panel = QWidget()
+        self.playlist_panel.setMinimumWidth(240)
+        pl_layout = QVBoxLayout(self.playlist_panel)
+        pl_layout.setContentsMargins(6, 6, 6, 6)
+        pl_layout.setSpacing(6)
+
+        pl_top = QHBoxLayout()
+        pl_header = QLabel("Playlist")
+        pl_header.setStyleSheet("font-weight: 700; font-size: 12px;")
+        self.playlist_search = QLineEdit()
+        self.playlist_search.setPlaceholderText("Search...")
+        self.playlist_search.textChanged.connect(self._filter_playlist)
+        pl_top.addWidget(pl_header)
+        pl_top.addWidget(self.playlist_search, 1)
+        pl_layout.addLayout(pl_top)
+
+        quick_row = QHBoxLayout()
+        quick_row.setSpacing(4)
+        for label, folder_name in (("Videos", "Videos"), ("Music", "Music"), ("Pictures", "Pictures")):
+            btn = QPushButton(label)
+            btn.setObjectName("iconBtn")
+            btn.setFixedHeight(24)
+            btn.clicked.connect(lambda _=False, fn=folder_name: self._load_user_folder(fn))
+            quick_row.addWidget(btn)
+        pl_layout.addLayout(quick_row)
+
+        self.playlist_widget = QListWidget()
+        self.playlist_widget.itemDoubleClicked.connect(self._on_playlist_double_click)
+        pl_layout.addWidget(self.playlist_widget, 1)
+        self.splitter.addWidget(self.playlist_panel)
+        self.playlist_panel.hide()
+
+        # Center/Right video stack: Page 0 = Video King idle screen, Page 1 = LibVLC VideoSurface
+        self.video_stack = QStackedWidget()
+        self.idle_canvas = _IdleBrandCanvas()
+        self.video_container = QWidget()
+        self.video_container_layout = QVBoxLayout(self.video_container)
+        self.video_container_layout.setContentsMargins(0, 0, 0, 0)
+        self.video_container_layout.addWidget(self.video_surface)
+
+        self.video_stack.addWidget(self.idle_canvas)
+        self.video_stack.addWidget(self.video_container)
+
+        # Page 2: Clean placeholder shown in MainWindow while video plays in PiP
+        self.pip_placeholder = QWidget()
+        self.pip_placeholder.setStyleSheet("background-color: #0b0b0e;")
+        pip_ph_layout = QVBoxLayout(self.pip_placeholder)
+        pip_ph_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pip_ph_layout.setSpacing(10)
+        pip_ph_icon = QLabel()
+        pip_ph_icon.setPixmap(icon_pip("#ff9a4d", 48).pixmap(48, 48))
+        pip_ph_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pip_ph_title = QLabel("Playing in Picture-in-Picture")
+        pip_ph_title.setStyleSheet("color: #d8d8e2; font-size: 14px; font-weight: 600;")
+        pip_ph_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pip_ph_btn = QPushButton("Return to Player")
+        pip_ph_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        pip_ph_btn.setStyleSheet(
+            "QPushButton { background-color: #262632; color: #f4f4f6; border: 1px solid #3c3c4c; "
+            "border-radius: 6px; padding: 6px 14px; font-size: 12px; font-weight: 600; }"
+            "QPushButton:hover { background-color: #343444; border-color: #ff7a1a; }"
+        )
+        pip_ph_btn.clicked.connect(self.exit_pip)
+        pip_ph_layout.addWidget(pip_ph_icon)
+        pip_ph_layout.addWidget(pip_ph_title)
+        pip_ph_layout.addWidget(pip_ph_btn, 0, Qt.AlignmentFlag.AlignCenter)
+        self.video_stack.addWidget(self.pip_placeholder)
+
+        self.video_stack.setCurrentIndex(0)
+        self.splitter.addWidget(self.video_stack)
+        self.splitter.setSizes([240, 780])
+
+        # Bottom Control Bar matching VLC's exact 52px physical height (42 logical px at 1.25 DPR)
+        self.controls_bar = QWidget()
+        self.controls_bar.setObjectName("vlcControlsBar")
+        self.controls_bar.setMaximumHeight(42)
+        ctrl_layout = QVBoxLayout(self.controls_bar)
+        ctrl_layout.setContentsMargins(10, 1, 10, 1)
+        ctrl_layout.setSpacing(0)
+
+        # Optional VLC Advanced Controls row (toggled via View -> Advanced Controls)
+        self.advanced_bar = QWidget()
+        adv_row = QHBoxLayout(self.advanced_bar)
+        adv_row.setContentsMargins(0, 0, 0, 2)
+        adv_row.setSpacing(6)
+        adv_rec = QPushButton(" Rec")
+        adv_rec.setIcon(icon_record())
+        adv_snap = QPushButton(" Snapshot")
+        adv_snap.setIcon(icon_snapshot())
+        adv_ab = QPushButton(" A-B")
+        adv_ab.setIcon(icon_ab_loop())
+        adv_frame = QPushButton(" Step")
+        adv_frame.setIcon(icon_frame_step())
+        for b in (adv_rec, adv_snap, adv_ab, adv_frame):
+            b.setObjectName("iconBtn")
+            b.setIconSize(QSize(15, 15))
+            b.setFixedHeight(26)
+            b.setStyleSheet("padding: 0 8px;")
+        adv_rec.clicked.connect(self.toggle_record)
+        adv_snap.clicked.connect(self.take_snapshot)
+        adv_ab.clicked.connect(self.toggle_ab_loop)
+        adv_frame.clicked.connect(self.frame_step)
+        for b in (adv_rec, adv_snap, adv_ab, adv_frame):
+            adv_row.addWidget(b)
+        adv_row.addStretch(1)
+        self.advanced_bar.hide()
+        ctrl_layout.addWidget(self.advanced_bar)
+
+        # Row 1: Timestamp + Seek Slider + Remaining/Total Time (click to toggle)
+        seek_row = QHBoxLayout()
+        seek_row.setContentsMargins(0, 0, 0, 0)
+        seek_row.setSpacing(6)
+        self.time_current = QLabel("00:00")
+        self.time_current.setObjectName("timeLabel")
+        self.seek_slider = _SeekSlider()
+        self.seek_slider.setFixedHeight(12)
+        self.seek_slider.setRange(0, 0)
+        self.seek_slider.sliderPressed.connect(self._on_seek_start)
+        self.seek_slider.sliderMoved.connect(self._on_seek_dragging)
+        self.seek_slider.sliderReleased.connect(self._on_seek_end)
+        self.time_total = QPushButton("--:--")
+        self.time_total.setObjectName("timeToggleBtn")
+        self.time_total.setFlat(True)
+        self.time_total.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.time_total.setToolTip("Click to toggle Remaining / Total time")
+        self.time_total.clicked.connect(self._toggle_remaining_time)
+        seek_row.addWidget(self.time_current)
+        seek_row.addWidget(self.seek_slider, 1)
+        seek_row.addWidget(self.time_total)
+        ctrl_layout.addLayout(seek_row)
+
+        # Row 2: Sleek Modern Transport Controls (Left) + Volume (Right)
+        btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(6, 1, 0, 1)
+        btn_row.setSpacing(2)
+
+        self._ic_play = icon_play()
+        self._ic_pause = icon_pause()
+        self._ic_vol_on = icon_volume(False)
+        self._ic_vol_mute = icon_volume(True)
+
+        self.play_btn = QPushButton()
+        self.play_btn.setObjectName("playBtn")
+        self.play_btn.setIcon(self._ic_play)
+        self.play_btn.setIconSize(QSize(13, 13))
+        self.play_btn.setFixedSize(24, 20)
+        self.play_btn.setToolTip("Play / Pause (Space)")
+
+        self.prev_btn = QPushButton()
+        self.prev_btn.setIcon(icon_prev())
+        self.stop_btn = QPushButton()
+        self.stop_btn.setIcon(icon_stop())
+        self.next_btn = QPushButton()
+        self.next_btn.setIcon(icon_next())
+        self.full_btn = QPushButton()
+        self.full_btn.setIcon(icon_fullscreen())
+        self.eq_btn = QPushButton()
+        self.eq_btn.setIcon(icon_equalizer())
+        self.playlist_btn = QPushButton()
+        self.playlist_btn.setIcon(icon_playlist())
+        self.snapshot_btn = QPushButton()
+        self.snapshot_btn.setIcon(icon_snapshot())
+        self.sub_dl_btn = QPushButton("CC")
+        self.sub_dl_btn.setObjectName("ccBtn")
+        self.pip_btn = QPushButton(" PiP")
+        self.pip_btn.setObjectName("pipBtn")
+        self.pip_btn.setIcon(icon_pip())
+        self.pip_btn.setIconSize(QSize(12, 12))
+
+        for b in (
+            self.prev_btn,
+            self.stop_btn,
+            self.next_btn,
+            self.full_btn,
+            self.eq_btn,
+            self.playlist_btn,
+            self.snapshot_btn,
+        ):
+            b.setObjectName("iconBtn")
+            b.setIconSize(QSize(13, 13))
+            b.setFixedSize(22, 20)
+
+        self.sub_dl_btn.setFixedSize(24, 20)
+        self.pip_btn.setFixedHeight(20)
+        self.prev_btn.setToolTip("Previous in Playlist")
+        self.stop_btn.setToolTip("Stop")
+        self.next_btn.setToolTip("Next in Playlist")
+        self.full_btn.setToolTip("Fullscreen (F)")
+        self.eq_btn.setToolTip("Adjustments and Effects (Ctrl+E)")
+        self.playlist_btn.setToolTip("Toggle Playlist (L)")
+        self.snapshot_btn.setToolTip("Take Snapshot (Shift+S)")
+        self.sub_dl_btn.setToolTip("Subtitles: Load file, switch track, or download (S / V)")
+        self.pip_btn.setToolTip("Always-on-top Picture-in-Picture with Subtitles (P)")
+
+        self.play_btn.clicked.connect(self.toggle_play)
+        self.prev_btn.clicked.connect(self.play_previous)
+        self.stop_btn.clicked.connect(self.stop_playback)
+        self.next_btn.clicked.connect(self.play_next)
+        self.full_btn.clicked.connect(self.toggle_fullscreen)
+        self.eq_btn.clicked.connect(self.open_effects_dialog)
+        self.playlist_btn.clicked.connect(self.toggle_playlist)
+        self.snapshot_btn.clicked.connect(self.take_snapshot)
+        self.sub_dl_btn.clicked.connect(self._show_cc_menu)
+        self.pip_btn.clicked.connect(self.enter_pip)
+
+        self.speed_combo = QComboBox()
+        for rate in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0):
+            self.speed_combo.addItem(f"{rate:.2f}x", rate)
+        self.speed_combo.setCurrentIndex(2)
+        self.speed_combo.setFixedHeight(20)
+        self.speed_combo.currentIndexChanged.connect(self._on_speed_changed)
+
+        self.mute_btn = QPushButton()
+        self.mute_btn.setObjectName("iconBtn")
+        self.mute_btn.setIcon(self._ic_vol_on)
+        self.mute_btn.setIconSize(QSize(14, 14))
+        self.mute_btn.setFixedSize(24, 22)
+        self.mute_btn.setToolTip("Mute / Unmute (M)")
+        self.mute_btn.clicked.connect(self.toggle_mute)
+
+        self.volume_ramp = _VlcVolumeRamp(self.engine.get_volume())
+        self.volume_ramp.volume_changed.connect(self._on_volume_changed)
+
+        for w in (
+            self.play_btn,
+            self.prev_btn,
+            self.stop_btn,
+            self.next_btn,
+            self.full_btn,
+            self.eq_btn,
+            self.playlist_btn,
+            self.snapshot_btn,
+            self.sub_dl_btn,
+            self.pip_btn,
+        ):
+            btn_row.addWidget(w)
+
+        btn_row.addStretch(1)
+        btn_row.addWidget(self.speed_combo)
+        btn_row.addWidget(self.mute_btn)
+        btn_row.addWidget(self.volume_ramp)
+
+        ctrl_layout.addLayout(btn_row)
+        root_layout.addWidget(self.controls_bar)
+
+        # Status Bar (checked & visible by default; toggle in View -> Status Bar)
+        self.status_speed = QLabel("1.00x")
+        self.status_time = QLabel("00:00/00:00")
+        self.statusBar().addPermanentWidget(self.status_speed)
+        self.statusBar().addPermanentWidget(self.status_time)
+        self.statusBar().showMessage("Ready")
+        self.statusBar().setVisible(True)
+
+    def _build_menus(self) -> None:
+        menu_bar = self.menuBar()
+
+        # Media
+        media_menu = menu_bar.addMenu("&Media")
+        media_menu.addAction("Open File...", self.open_file_dialog, QKeySequence("Ctrl+O"))
+        media_menu.addAction("Open Multiple Files...", lambda: self.open_media_panel(0), QKeySequence("Ctrl+Shift+O"))
+        media_menu.addAction("Open Folder...", self.open_folder_dialog, QKeySequence("Ctrl+F"))
+        media_menu.addAction("Open Disc...", lambda: self.open_media_panel(1), QKeySequence("Ctrl+D"))
+        media_menu.addAction("Open Network Stream...", lambda: self.open_media_panel(2), QKeySequence("Ctrl+N"))
+        media_menu.addAction("Open Capture Device...", lambda: self.open_media_panel(3), QKeySequence("Ctrl+C"))
+        media_menu.addAction("Open from CineKing...", lambda: self.open_media_panel(4), QKeySequence("Ctrl+K"))
+        media_menu.addAction("Open Location from clipboard", self.open_from_clipboard, QKeySequence("Ctrl+V"))
+        self.recent_menu = media_menu.addMenu("Open Recent Media")
+        self.recent_menu.aboutToShow.connect(self._populate_recent_menu)
+        media_menu.addSeparator()
+        media_menu.addAction("Save Playlist to File...", self.save_playlist_dialog, QKeySequence("Ctrl+Y"))
+        media_menu.addAction("Convert / Save...", self.convert_media_dialog, QKeySequence("Ctrl+R"))
+        media_menu.addAction("Clear Playlist", self.clear_playlist)
+        media_menu.addSeparator()
+        quit_end_act = QAction("Quit at the end of playlist", self, checkable=True)
+        quit_end_act.toggled.connect(lambda v: setattr(self, "_quit_at_end", v))
+        media_menu.addAction(quit_end_act)
+        media_menu.addAction("Quit", self.close, QKeySequence("Ctrl+Q"))
+
+        # Playback
+        play_menu = menu_bar.addMenu("&Playback")
+        self.chapter_menu = play_menu.addMenu("Chapter")
+        self.chapter_menu.aboutToShow.connect(self._populate_chapter_menu)
+        self.bookmarks_menu = play_menu.addMenu("Custom Bookmarks")
+        self.bookmarks_menu.aboutToShow.connect(self._populate_bookmarks_menu)
+        play_menu.addSeparator()
+        speed_menu = play_menu.addMenu("Speed")
+        speed_menu.addAction("Faster\t]", lambda: self._step_speed(1))
+        speed_menu.addAction("Normal Speed\t=", lambda: self.speed_combo.setCurrentIndex(2))
+        speed_menu.addAction("Slower\t[", lambda: self._step_speed(-1))
+        speed_menu.addSeparator()
+        for idx, rate in enumerate((0.5, 0.75, 1.0, 1.25, 1.5, 2.0)):
+            speed_menu.addAction(
+                f"{rate:.2f}x",
+                lambda _=False, i=idx: self.speed_combo.setCurrentIndex(i),
+            )
+        play_menu.addSeparator()
+        play_menu.addAction("Jump Forward 10s", lambda: self.engine.seek_relative_ms(10_000))
+        play_menu.addAction("Jump Backward 10s", lambda: self.engine.seek_relative_ms(-10_000))
+        play_menu.addAction("Jump to Specific Time...", self.jump_to_time_dialog, QKeySequence("Ctrl+T"))
+        play_menu.addSeparator()
+        play_menu.addAction("Frame-by-Frame Step (E)", self.frame_step)
+        play_menu.addAction("A-B Loop (Set A / Set B / Clear)", self.toggle_ab_loop)
+        repeat_menu = play_menu.addMenu("Repeat / Shuffle")
+        for label, mode in (("Repeat Off", "off"), ("Repeat One", "one"), ("Repeat All", "all")):
+            repeat_menu.addAction(label, lambda _=False, m=mode: self._set_repeat_mode(m))
+        shuffle_act = QAction("Shuffle", self, checkable=True)
+        shuffle_act.toggled.connect(self._set_shuffle)
+        repeat_menu.addAction(shuffle_act)
+        play_menu.addSeparator()
+        play_menu.addAction("Play / Pause (Space)", self.toggle_play)
+        play_menu.addAction("Stop", self.stop_playback)
+        play_menu.addAction("Previous", self.play_previous)
+        play_menu.addAction("Next", self.play_next)
+        play_menu.addAction("Record", self.toggle_record)
+
+        # Audio
+        self.audio_menu = menu_bar.addMenu("&Audio")
+        self.audio_menu.aboutToShow.connect(self._populate_audio_menu)
+
+        # Video
+        video_menu = menu_bar.addMenu("&Video")
+        self.video_track_menu = video_menu.addMenu("Video Track")
+        self.video_track_menu.aboutToShow.connect(self._populate_video_track_menu)
+        video_menu.addSeparator()
+        video_menu.addAction("Fullscreen (F)", self.toggle_fullscreen)
+        video_menu.addAction("Floating Picture-in-Picture (P)", self.toggle_pip)
+        fit_act = QAction("Always Fit Window", self, checkable=True, checked=True)
+        fit_act.toggled.connect(lambda on: self.engine.set_video_scale(0.0 if on else 1.0))
+        video_menu.addAction(fit_act)
+        self._always_on_top_act = QAction("Always on Top", self, checkable=True)
+        self._always_on_top_act.toggled.connect(self.set_always_on_top)
+        video_menu.addAction(self._always_on_top_act)
+        video_menu.addSeparator()
+        zoom_menu = video_menu.addMenu("Zoom")
+        for label, scale in (("1:4 Quarter", 0.25), ("1:2 Half", 0.5), ("1:1 Original", 1.0), ("2:1 Double", 2.0)):
+            zoom_menu.addAction(label, lambda _=False, s=scale, lb=label: self._set_zoom(s, lb))
+        aspect_menu = video_menu.addMenu("Aspect Ratio")
+        for label, ratio in VIDEO_RATIO_PRESETS:
+            aspect_menu.addAction(label, lambda _=False, r=ratio, lb=label: self._set_aspect_ratio(r, lb))
+        crop_menu = video_menu.addMenu("Crop")
+        for label, crop in VIDEO_RATIO_PRESETS:
+            crop_menu.addAction(label, lambda _=False, c=crop, lb=label: self._set_crop(c, lb))
+        video_menu.addSeparator()
+        deint_menu = video_menu.addMenu("Deinterlace")
+        for label, state in (("Off", "off"), ("Automatic", "auto"), ("On", "on")):
+            act = QAction(label, self, checkable=True, checked=(self._deint_state == state))
+            act.triggered.connect(lambda _=False, s=state, lb=label: self._set_deinterlace_state(s, lb))
+            deint_menu.addAction(act)
+        deint_mode_menu = video_menu.addMenu("Deinterlace mode")
+        for label, mode in (
+            ("Discard", "discard"),
+            ("Blend", "blend"),
+            ("Mean", "mean"),
+            ("Bob", "bob"),
+            ("Linear", "linear"),
+            ("X", "x"),
+            ("Yadif", "yadif"),
+            ("Yadif (2x)", "yadif2x"),
+            ("Phosphor", "phosphor"),
+            ("Film NTSC (IVTC)", "ivtc"),
+        ):
+            act = QAction(label, self, checkable=True, checked=(self._deint_mode == mode))
+            act.triggered.connect(lambda _=False, m=mode, lb=label: self._set_deinterlace(m, lb))
+            deint_mode_menu.addAction(act)
+        rot_menu = video_menu.addMenu("Rotate / Flip")
+        for label, rot in (("Normal", None), ("Rotate 90°", "90"), ("Rotate 180°", "180"), ("Rotate 270°", "270"), ("Flip Horizontal", "hflip"), ("Flip Vertical", "vflip")):
+            rot_menu.addAction(label, lambda _=False, r=rot, lb=label: self._set_rotation(r, lb))
+        video_menu.addSeparator()
+        video_menu.addAction("Take Snapshot", self.take_snapshot, QKeySequence("Shift+S"))
+
+        # Subtitle
+        self.sub_menu = menu_bar.addMenu("S&ubtitle")
+        self.sub_menu.aboutToShow.connect(self._populate_subtitle_menu)
+
+        # Tools
+        tools_menu = menu_bar.addMenu("&Tools")
+        tools_menu.addAction("Effects and Filters...", lambda: self.open_effects_dialog(0), QKeySequence("Ctrl+E"))
+        tools_menu.addAction("Track Synchronization", lambda: self.open_effects_dialog(2))
+        tools_menu.addSeparator()
+        tools_menu.addAction("Media Information...", self.show_media_info, QKeySequence("Ctrl+I"))
+        tools_menu.addAction("Codec Information...", self.show_media_info, QKeySequence("Ctrl+J"))
+        tools_menu.addAction("Messages...", self.show_messages_dialog, QKeySequence("Ctrl+M"))
+        tools_menu.addSeparator()
+        tools_menu.addAction("Preferences...", self.show_preferences_dialog, QKeySequence("Ctrl+P"))
+
+        # View
+        view_menu = menu_bar.addMenu("&View")
+        view_menu.addAction("Playlist", self.toggle_playlist, QKeySequence("Ctrl+L"))
+        self._docked_act = QAction("Docked Playlist", self, checkable=True, checked=True)
+        self._docked_act.toggled.connect(self.set_docked_playlist)
+        view_menu.addAction(self._docked_act)
+        pl_mode_menu = view_menu.addMenu("Playlist View Mode")
+        for mode_label in ("Icons", "Detailed List", "List", "PictureFlow"):
+            act = QAction(mode_label, self, checkable=True, checked=(self._playlist_view_mode == mode_label))
+            act.triggered.connect(lambda _=False, m=mode_label: self.set_playlist_view_mode(m))
+            pl_mode_menu.addAction(act)
+        view_menu.addAction("Floating PiP (P)", self.toggle_pip)
+        view_menu.addSeparator()
+        view_menu.addAction(self._always_on_top_act)
+        view_menu.addSeparator()
+        self._minimal_act = QAction("Minimal Interface", self, checkable=True)
+        self._minimal_act.setShortcut(QKeySequence("Ctrl+H"))
+        self._minimal_act.toggled.connect(self.set_minimal_interface)
+        view_menu.addAction(self._minimal_act)
+        view_menu.addAction("Fullscreen Interface", self.toggle_fullscreen, QKeySequence("F11"))
+        self._adv_ctrl_act = QAction("Advanced Controls", self, checkable=True)
+        self._adv_ctrl_act.toggled.connect(self._toggle_advanced_controls)
+        view_menu.addAction(self._adv_ctrl_act)
+        self._status_bar_act = QAction("Status Bar", self, checkable=True, checked=True)
+        self._status_bar_act.toggled.connect(lambda _on: self._sync_chrome_visibility())
+        view_menu.addAction(self._status_bar_act)
+
+        # Help
+        help_menu = menu_bar.addMenu("&Help")
+        help_menu.addAction("Check for Updates...", self.check_for_updates)
+        help_menu.addSeparator()
+        help_menu.addAction("About Video King", self._show_about)
+
+    def _bind_shortcut(self, key: str, callback) -> None:
+        QShortcut(QKeySequence(key), self, callback, context=Qt.ShortcutContext.WindowShortcut)
+        QShortcut(QKeySequence(key), self.pip_window, callback, context=Qt.ShortcutContext.WindowShortcut)
+        QShortcut(QKeySequence(key), self.pip_window.overlay, callback, context=Qt.ShortcutContext.WindowShortcut)
+
+    def _build_shortcuts(self) -> None:
+        self._bind_shortcut("Space", self.toggle_play)
+        self._bind_shortcut("Left", lambda: self.engine.seek_relative_ms(-5_000))
+        self._bind_shortcut("Right", lambda: self.engine.seek_relative_ms(5_000))
+        self._bind_shortcut("Up", lambda: self._adjust_volume(5))
+        self._bind_shortcut("Down", lambda: self._adjust_volume(-5))
+        self._bind_shortcut("M", self.toggle_mute)
+        self._bind_shortcut("F", self.toggle_fullscreen)
+        self._bind_shortcut("P", self.toggle_pip)
+        self._bind_shortcut("S", self.open_subtitle_dialog)
+        self._bind_shortcut("V", self.cycle_subtitle_track)
+        self._bind_shortcut("B", self.cycle_audio_track)
+        self._bind_shortcut("A", self.cycle_aspect_ratio)
+        self._bind_shortcut("C", self.cycle_crop)
+        self._bind_shortcut("G", lambda: self._adjust_sub_delay(-50))
+        self._bind_shortcut("H", lambda: self._adjust_sub_delay(50))
+        self._bind_shortcut("Shift+G", self.auto_sync_subtitles)
+        self._bind_shortcut("J", lambda: self._adjust_audio_delay(-50))
+        self._bind_shortcut("K", lambda: self._adjust_audio_delay(50))
+        self._bind_shortcut("E", self.frame_step)
+        self._bind_shortcut("[", lambda: self._step_speed(-1))
+        self._bind_shortcut("]", lambda: self._step_speed(1))
+        self._bind_shortcut("=", lambda: self.speed_combo.setCurrentIndex(2))
+        self._bind_shortcut("L", self.toggle_playlist)
+        self._bind_shortcut("Escape", self._exit_fullscreen_or_pip)
+        for idx in range(1, 10):
+            QShortcut(
+                QKeySequence(f"Ctrl+{idx}"),
+                self,
+                lambda i=idx - 1: self._open_recent_index(i),
+            )
+
+    # --- Dynamic Menus ---
+
+    def _populate_audio_menu(self) -> None:
+        self.audio_menu.clear()
+        tracks = self.engine.get_audio_tracks()
+        current = self.engine.get_current_audio_track()
+        track_menu = self.audio_menu.addMenu("Audio Track")
+        if not tracks:
+            act = track_menu.addAction("No audio tracks")
+            act.setEnabled(False)
+        else:
+            for tid, name in tracks:
+                act = QAction(name, self, checkable=True, checked=(tid == current))
+                act.triggered.connect(lambda _=False, t=tid: self.engine.set_audio_track(t))
+                track_menu.addAction(act)
+        self.audio_menu.addSeparator()
+        stereo_menu = self.audio_menu.addMenu("Stereo Mode")
+        for label, ch in (("Stereo", 1), ("Reverse Stereo", 2), ("Left", 3), ("Right", 4), ("Dolby Surround", 5)):
+            stereo_menu.addAction(label, lambda _=False, c=ch: self.engine.set_stereo_mode(c))
+        self.audio_menu.addSeparator()
+        self.audio_menu.addAction("Increase Volume", lambda: self._adjust_volume(5))
+        self.audio_menu.addAction("Decrease Volume", lambda: self._adjust_volume(-5))
+        self.audio_menu.addAction("Mute (M)", self.toggle_mute)
+
+    def _populate_recent_menu(self) -> None:
+        self.recent_menu.clear()
+        if not self._recent_media:
+            act = self.recent_menu.addAction("Empty")
+            act.setEnabled(False)
+            return
+        for i, path in enumerate(self._recent_media[:10]):
+            label = f"{i + 1}: {Path(path).name if '://' not in path else path}"
+            act = QAction(label, self)
+            if i < 9:
+                act.setShortcut(QKeySequence(f"Ctrl+{i + 1}"))
+            act.triggered.connect(lambda _=False, p=path: self._open_single(p))
+            self.recent_menu.addAction(act)
+        self.recent_menu.addSeparator()
+        self.recent_menu.addAction("Clear", self._clear_recent_media)
+
+    def _open_recent_index(self, idx: int) -> None:
+        if 0 <= idx < len(self._recent_media):
+            self._open_single(self._recent_media[idx])
+
+    def _clear_recent_media(self) -> None:
+        self._recent_media.clear()
+        self.statusBar().showMessage("Recent media cleared", 2500)
+
+    def _populate_chapter_menu(self) -> None:
+        self.chapter_menu.clear()
+        count = self.engine.get_chapter_count()
+        current = self.engine.get_chapter()
+        if count <= 0:
+            act = self.chapter_menu.addAction("No chapters")
+            act.setEnabled(False)
+            return
+        for i in range(count):
+            act = QAction(f"Chapter {i + 1}", self, checkable=True, checked=(i == current))
+            act.triggered.connect(lambda _=False, ch=i: self.engine.set_chapter(ch))
+            self.chapter_menu.addAction(act)
+
+    def _populate_bookmarks_menu(self) -> None:
+        self.bookmarks_menu.clear()
+        self.bookmarks_menu.addAction("Add Bookmark at Current Time", self._add_bookmark)
+        self.bookmarks_menu.addAction("Clear Bookmarks", lambda: self._bookmarks.clear())
+        if self._bookmarks:
+            self.bookmarks_menu.addSeparator()
+            for label, ms in self._bookmarks:
+                self.bookmarks_menu.addAction(label, lambda _=False, t=ms: self.engine.seek_ms(t))
+
+    def _populate_video_track_menu(self) -> None:
+        self.video_track_menu.clear()
+        tracks = self.engine.get_video_tracks()
+        current = self.engine.get_current_video_track()
+        if not tracks:
+            act = self.video_track_menu.addAction("No video tracks")
+            act.setEnabled(False)
+            return
+        for tid, name in tracks:
+            act = QAction(name, self, checkable=True, checked=(tid == current))
+            act.triggered.connect(lambda _=False, t=tid: self.engine.set_video_track(t))
+            self.video_track_menu.addAction(act)
+
+    def _populate_subtitle_menu(self) -> None:
+        self.sub_menu.clear()
+        self.sub_menu.addAction("Add Subtitle File...", self.open_subtitle_file_dialog)
+        self.sub_menu.addAction("Download Subtitles... (S)", self.open_subtitle_dialog)
+        self.sub_menu.addSeparator()
+
+        tracks = self.engine.get_subtitle_tracks()
+        current = self.engine.get_current_subtitle_track()
+        track_menu = self.sub_menu.addMenu("Sub Track")
+        if not tracks:
+            act = track_menu.addAction("No subtitle tracks")
+            act.setEnabled(False)
+        else:
+            for tid, name in tracks:
+                act = QAction(name, self, checkable=True, checked=(tid == current))
+                act.triggered.connect(lambda _=False, t=tid: self.engine.set_subtitle_track(t))
+                track_menu.addAction(act)
+
+        self.sub_menu.addSeparator()
+        self.sub_menu.addAction("Auto-Sync Subtitles", self.auto_sync_subtitles, QKeySequence("Shift+G"))
+        self.sub_menu.addAction("Delay -0.5s", lambda: self._adjust_sub_delay(-500))
+        self.sub_menu.addAction("Delay +0.5s", lambda: self._adjust_sub_delay(500))
+        self.sub_menu.addAction("Reset Delay (0ms)", lambda: self._adjust_sub_delay(0, reset=True))
+        self.sub_menu.addSeparator()
+        self.sub_menu.addAction("Subtitle Font / Size / Position...", self.open_subtitle_style_dialog)
+
+    # --- Media & Playlist Actions ---
+
+    def open_file_dialog(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(self, "Select one or more files to open", "", VIDEO_FILTER)
+        if not files:
+            return
+        for f in files:
+            self._add_to_playlist(f)
+        self._play_playlist_index(len(self._playlist) - len(files))
+
+    def open_media_panel(self, initial_tab: int = 0) -> None:
+        from .open_media_dialog import OpenMediaDialog
+
+        dlg = OpenMediaDialog(initial_tab=initial_tab, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_sources:
+            start_idx = len(self._playlist)
+            for src in dlg.selected_sources:
+                self._add_to_playlist(src)
+            self._play_playlist_index(start_idx)
+            if dlg.selected_subtitle:
+                self._load_subtitle_file(dlg.selected_subtitle)
+
+    def open_url_dialog(self) -> None:
+        url, ok = QInputDialog.getText(
+            self, "Open Network Stream", "Please enter a network URL:"
+        )
+        if ok and url.strip():
+            self._add_to_playlist(url.strip())
+            self._play_playlist_index(len(self._playlist) - 1)
+
+    def open_folder_dialog(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Open Media Folder")
+        if not folder:
+            return
+        exts = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".ts", ".mp3", ".flac", ".wav"}
+        added = [str(p) for p in sorted(Path(folder).iterdir()) if p.is_file() and p.suffix.lower() in exts]
+        if not added:
+            self.statusBar().showMessage("No media files found in folder.", 3000)
+            return
+        start_idx = len(self._playlist)
+        for f in added:
+            self._add_to_playlist(f)
+        self._play_playlist_index(start_idx)
+
+    def clear_playlist(self) -> None:
+        self.stop_playback()
+        self._playlist.clear()
+        self._playlist_index = -1
+        self.playlist_widget.clear()
+
+    def jump_to_time_dialog(self) -> None:
+        text, ok = QInputDialog.getText(self, "Jump to Time", "Enter time (MM:SS or HH:MM:SS):")
+        if not ok or not text.strip():
+            return
+        parts = [p for p in text.strip().split(":") if p.isdigit()]
+        if len(parts) == 2:
+            secs = int(parts[0]) * 60 + int(parts[1])
+        elif len(parts) == 3:
+            secs = int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
+        else:
+            return
+        self.engine.seek_ms(secs * 1000)
+
+    def set_always_on_top(self, enabled: bool) -> None:
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
+        self.show()
+        self.engine.bind_hwnd(int(self.video_surface.winId()))
+
+    def take_snapshot(self) -> None:
+        pics_dir = Path.home() / "Pictures"
+        pics_dir.mkdir(parents=True, exist_ok=True)
+        ok = self.engine.take_snapshot(str(pics_dir))
+        msg = f"Snapshot saved to {pics_dir.name}" if ok else "Snapshot failed (no video playing)"
+        self.show_osd("Snapshot saved" if ok else "No video playing")
+        self.statusBar().showMessage(msg, 3500)
+
+    def show_media_info(self) -> None:
+        src = self.engine.current_source or "None"
+        length = format_time_ms(self.engine.get_length_ms())
+        audio_cnt = len(self.engine.get_audio_tracks())
+        sub_cnt = max(0, len(self.engine.get_subtitle_tracks()) - 1)
+        QMessageBox.information(
+            self,
+            "Media Information",
+            f"Source: {src}\nDuration: {length}\nAudio tracks: {audio_cnt}\nSubtitle tracks: {sub_cnt}",
+        )
+
+    def _add_to_playlist(self, source: str) -> None:
+        self._playlist.append(source)
+        label = Path(source).name if "://" not in source else source
+        self.playlist_widget.addItem(QListWidgetItem(label))
+
+    def _play_playlist_index(self, idx: int) -> None:
+        if 0 <= idx < len(self._playlist):
+            self._save_current_position()
+            self._playlist_index = idx
+            self.playlist_widget.setCurrentRow(idx)
+            source = self._playlist[idx]
+            if source in self._recent_media:
+                self._recent_media.remove(source)
+            self._recent_media.insert(0, source)
+            self._recent_media = self._recent_media[:15]
+            self._persist_history()
+
+            self.video_stack.setCurrentIndex(1)
+            self.engine.bind_hwnd(int(self.video_surface.winId()))
+            self.engine.load_media(source, auto_play=True)
+            name = Path(source).name if "://" not in source else source
+            self.setWindowTitle(f"{name} - Video King")
+            self.statusBar().showMessage(name)
+
+            saved_ms = self._saved_positions.get(source, 0)
+            if saved_ms > 5000:
+                self._pending_resume_ms = saved_ms
+                self.resume_label.setText(
+                    f"Do you want to restart the playback where left off? ({format_time_ms(saved_ms)})"
+                )
+                self.resume_banner.show()
+                self._resume_hide_timer.start(9000)
+            else:
+                self._pending_resume_ms = None
+                self.resume_banner.hide()
+
+    def _continue_playback(self) -> None:
+        self.resume_banner.hide()
+        if self._pending_resume_ms is not None:
+            self.engine.seek_ms(self._pending_resume_ms)
+            self.show_osd(f"Resumed at {format_time_ms(self._pending_resume_ms)}")
+
+    def _save_current_position(self) -> None:
+        src = self.engine.current_source
+        if not src:
+            return
+        pos = self.engine.get_time_ms()
+        length = self.engine.get_length_ms()
+        if pos > 5000 and (length == 0 or pos < length - 5000):
+            self._saved_positions[src] = pos
+        elif src in self._saved_positions and length > 0 and pos >= length - 5000:
+            self._saved_positions.pop(src, None)
+        self._persist_history()
+
+    def _persist_history(self) -> None:
+        cfg = load_config()
+        cfg["recent_media"] = self._recent_media[:15]
+        cfg["playback_positions"] = self._saved_positions
+        save_config(cfg)
+
+    def play_previous(self) -> None:
+        if self._playlist_index > 0:
+            self._play_playlist_index(self._playlist_index - 1)
+
+    def play_next(self) -> None:
+        if self._playlist_index + 1 < len(self._playlist):
+            self._play_playlist_index(self._playlist_index + 1)
+
+    def stop_playback(self) -> None:
+        self.engine.stop()
+        if not self._is_pip:
+            self.video_stack.setCurrentIndex(0)
+        self.statusBar().showMessage("Stopped")
+
+    def _on_playlist_double_click(self, item: QListWidgetItem) -> None:
+        self._play_playlist_index(self.playlist_widget.row(item))
+
+    def toggle_playlist(self) -> None:
+        self.playlist_panel.setVisible(not self.playlist_panel.isVisible())
+
+    # --- Playback & Sync ---
+
+    def toggle_play(self) -> None:
+        if self.engine.current_source is None and self._playlist:
+            self._play_playlist_index(0)
+            return
+        self.engine.toggle_play()
+
+    def show_osd(self, text: str) -> None:
+        anchor = self.pip_window if self._is_pip else self.centralWidget()
+        self.osd.show_message(text, anchor)
+
+    def toggle_mute(self) -> None:
+        muted = self.engine.toggle_mute()
+        self.mute_btn.setIcon(self._ic_vol_mute if muted else self._ic_vol_on)
+        self.volume_ramp.set_muted(muted)
+        self.show_osd("Audio: Muted" if muted else f"Volume: {self.engine.get_volume()}%")
+
+    def _on_volume_changed(self, value: int) -> None:
+        self.engine.set_volume(value)
+        self.show_osd(f"Volume: {value}%")
+
+    def _adjust_volume(self, delta: int) -> None:
+        new_vol = max(0, min(200, self.engine.get_volume() + delta))
+        self.engine.set_volume(new_vol)
+        self.volume_ramp.set_volume(new_vol)
+        self.show_osd(f"Volume: {new_vol}%")
+
+    def _step_speed(self, delta: int) -> None:
+        idx = max(0, min(self.speed_combo.count() - 1, self.speed_combo.currentIndex() + delta))
+        self.speed_combo.setCurrentIndex(idx)
+
+    def _set_aspect_ratio(self, ratio: Optional[str], label: str) -> None:
+        self.engine.set_aspect_ratio(ratio)
+        self.show_osd(f"Aspect Ratio: {label}")
+
+    def _set_crop(self, crop: Optional[str], label: str) -> None:
+        self.engine.set_crop(crop)
+        self.show_osd(f"Crop: {label}")
+
+    def cycle_aspect_ratio(self) -> None:
+        self._aspect_idx = (self._aspect_idx + 1) % len(VIDEO_RATIO_PRESETS)
+        label, ratio = VIDEO_RATIO_PRESETS[self._aspect_idx]
+        self._set_aspect_ratio(ratio, label)
+
+    def cycle_crop(self) -> None:
+        self._crop_idx = (self._crop_idx + 1) % len(VIDEO_RATIO_PRESETS)
+        label, crop = VIDEO_RATIO_PRESETS[self._crop_idx]
+        self._set_crop(crop, label)
+
+    def cycle_audio_track(self) -> None:
+        chosen = self.engine.cycle_audio_track()
+        if chosen:
+            self.show_osd(f"Audio Track: {chosen}")
+            self.statusBar().showMessage(f"Audio Track: {chosen}", 2500)
+
+    def _get_subtitle_badge(self) -> tuple[bool, str]:
+        tracks = self.engine.get_subtitle_tracks()
+        active_ids = [tid for tid, _ in tracks if tid != -1]
+        cur = self.engine.get_current_subtitle_track()
+        if cur == -1 or cur not in active_ids:
+            return False, "CC"
+        if len(active_ids) > 1:
+            idx = active_ids.index(cur) + 1
+            return True, f"CC {idx}"
+        return True, "CC"
+
+    def _update_cc_button(self) -> tuple[bool, str]:
+        sub_active, sub_label = self._get_subtitle_badge()
+        if (
+            self.sub_dl_btn.text() != sub_label
+            or self.sub_dl_btn.property("subActive") != sub_active
+        ):
+            self.sub_dl_btn.setText(sub_label)
+            self.sub_dl_btn.setFixedSize(34 if len(sub_label) > 2 else 24, 20)
+            self.sub_dl_btn.setProperty("subActive", sub_active)
+            self.sub_dl_btn.style().unpolish(self.sub_dl_btn)
+            self.sub_dl_btn.style().polish(self.sub_dl_btn)
+        return sub_active, sub_label
+
+    def cycle_subtitle_track(self) -> None:
+        chosen = self.engine.cycle_subtitle_track()
+        self._update_cc_button()
+        if chosen:
+            self.show_osd(f"Subtitle: {chosen}")
+            self.statusBar().showMessage(f"Subtitle: {chosen}", 2500)
+        else:
+            self.show_osd("No subtitle tracks")
+
+    def _toggle_remaining_time(self) -> None:
+        self._show_remaining_time = not self._show_remaining_time
+
+    def _on_speed_changed(self) -> None:
+        rate = float(self.speed_combo.currentData())
+        self.engine.set_rate(rate)
+        self.status_speed.setText(f"{rate:.2f}x")
+        self.show_osd(f"Speed: {rate:.2f}x")
+
+    def _on_seek_start(self) -> None:
+        self._is_seeking = True
+
+    def _on_seek_dragging(self, pos_ms: int) -> None:
+        import time as _time
+
+        length = self.engine.get_length_ms()
+        self.time_current.setText(format_time_ms(pos_ms))
+        if length > 0:
+            right_str = f"-{format_time_ms(max(0, length - pos_ms))}" if self._show_remaining_time else format_time_ms(length)
+            self.time_total.setText(right_str)
+        now = _time.monotonic()
+        if now - self._last_scrub_ts >= 0.08:
+            self._last_scrub_ts = now
+            self.engine.seek_ms(pos_ms)
+
+    def _on_seek_end(self) -> None:
+        self._is_seeking = False
+        self.engine.seek_ms(self.seek_slider.value())
+
+    def _sync_ui(self) -> None:
+        pos = self.engine.get_time_ms()
+        length = self.engine.get_length_ms()
+        playing = self.engine.is_playing()
+        muted = self.engine.is_muted()
+
+        self.play_btn.setIcon(self._ic_pause if playing else self._ic_play)
+        self.mute_btn.setIcon(self._ic_vol_mute if muted else self._ic_vol_on)
+        self.volume_ramp.set_muted(muted)
+
+        cur_str = format_time_ms(pos)
+        if length > 0:
+            tot_str = format_time_ms(length)
+            right_str = f"-{format_time_ms(max(0, length - pos))}" if self._show_remaining_time else tot_str
+        else:
+            tot_str = "--:--"
+            right_str = "--:--"
+        self.time_current.setText(cur_str)
+        self.time_total.setText(right_str)
+        self.status_time.setText(f"{cur_str}/{tot_str}")
+
+        if not self._is_seeking:
+            self.seek_slider.setRange(0, max(0, length))
+            self.seek_slider.setValue(max(0, pos))
+
+        sub_active, sub_label = self._update_cc_button()
+        if self._is_pip:
+            self.pip_window.overlay.sync_state(
+                pos, length, playing, muted, sub_active=sub_active, sub_label=sub_label
+            )
+        if self.isFullScreen():
+            self.fs_overlay.sync_state(
+                pos,
+                length,
+                playing,
+                muted,
+                self.engine.get_volume(),
+                sub_active=sub_active,
+                sub_label=sub_label,
+            )
+
+        # A-B Loop check
+        if self._ab_start_ms is not None and self._ab_end_ms is not None and pos >= self._ab_end_ms:
+            self.engine.seek_ms(self._ab_start_ms)
+
+        # End-of-track Repeat / Shuffle / Quit handling
+        if self.engine.get_state().value == 6 and self._playlist:  # vlc.State.Ended == 6
+            if self._repeat_mode == "one":
+                self._play_playlist_index(self._playlist_index)
+            elif self._shuffle and len(self._playlist) > 1:
+                choices = [i for i in range(len(self._playlist)) if i != self._playlist_index]
+                self._play_playlist_index(random.choice(choices))
+            elif self._playlist_index + 1 < len(self._playlist):
+                self.play_next()
+            elif self._repeat_mode == "all":
+                self._play_playlist_index(0)
+            elif self._quit_at_end:
+                self.close()
+
+    # --- Dialogs & Subtitles ---
+
+    def _open_single(self, source: str) -> None:
+        self._add_to_playlist(source)
+        self._play_playlist_index(len(self._playlist) - 1)
+
+    def open_from_clipboard(self) -> None:
+        text = QApplication.clipboard().text().strip()
+        if text:
+            self._open_single(text)
+
+    def save_playlist_dialog(self) -> None:
+        if not self._playlist:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save Playlist", "playlist.m3u", "M3U Playlist (*.m3u)")
+        if path:
+            Path(path).write_text("\n".join(self._playlist), encoding="utf-8")
+            self.statusBar().showMessage(f"Saved playlist to {Path(path).name}", 3000)
+
+    def _add_bookmark(self) -> None:
+        ms = self.engine.get_time_ms()
+        self._bookmarks.append((f"Bookmark {len(self._bookmarks) + 1} ({format_time_ms(ms)})", ms))
+        self.show_osd(f"Bookmarked {format_time_ms(ms)}")
+
+    def _set_zoom(self, scale: float, label: str) -> None:
+        self.engine.set_video_scale(scale)
+        self.show_osd(f"Zoom: {label}")
+
+    def _set_deinterlace_state(self, state: str, label: str) -> None:
+        self._deint_state = state
+        if state == "off":
+            self.engine.set_deinterlace(None)
+        else:
+            self.engine.set_deinterlace(self._deint_mode)
+        self.show_osd(f"Deinterlace: {label}")
+
+    def _set_deinterlace(self, mode: Optional[str], label: str) -> None:
+        self._deint_mode = mode
+        if self._deint_state != "off":
+            self.engine.set_deinterlace(mode)
+        self.show_osd(f"Deinterlace mode: {label}")
+
+    def _filter_playlist(self, text: str) -> None:
+        q = text.strip().lower()
+        for row in range(self.playlist_widget.count()):
+            item = self.playlist_widget.item(row)
+            item.setHidden(bool(q) and q not in item.text().lower())
+
+    def _load_user_folder(self, folder_name: str) -> None:
+        folder = Path.home() / folder_name
+        if not folder.is_dir():
+            return
+        exts = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".ts", ".mp3", ".flac", ".wav"}
+        files = [str(p) for p in sorted(folder.iterdir()) if p.is_file() and p.suffix.lower() in exts]
+        if not files:
+            self.statusBar().showMessage(f"No media files in {folder_name}", 2500)
+            return
+        for f in files:
+            self._add_to_playlist(f)
+        self.statusBar().showMessage(f"Added {len(files)} items from {folder_name}", 3000)
+
+    def _toggle_advanced_controls(self, on: bool) -> None:
+        self.advanced_bar.setVisible(on)
+        self.controls_bar.setMaximumHeight(72 if on else 42)
+
+    def _sync_chrome_visibility(self) -> None:
+        if self.isFullScreen():
+            self.menuBar().hide()
+            self.controls_bar.hide()
+            self.statusBar().hide()
+            return
+        self.menuBar().setVisible(not self._minimal_mode)
+        self.controls_bar.show()
+        show_sb = not self._minimal_mode and self._status_bar_act.isChecked()
+        self.statusBar().setVisible(show_sb)
+
+    def set_minimal_interface(self, enabled: bool) -> None:
+        self._minimal_mode = enabled
+        self._sync_chrome_visibility()
+
+    def set_docked_playlist(self, docked: bool) -> None:
+        self._docked_playlist = docked
+        if docked:
+            self.playlist_panel.setParent(self.splitter)
+            self.splitter.insertWidget(0, self.playlist_panel)
+            self.playlist_panel.setWindowFlags(Qt.WindowType.Widget)
+        else:
+            self.playlist_panel.setParent(None)
+            self.playlist_panel.setWindowFlags(Qt.WindowType.Window)
+            self.playlist_panel.setWindowTitle("Playlist — Video King")
+            self.playlist_panel.resize(340, 460)
+        self.playlist_panel.show()
+
+    def set_playlist_view_mode(self, mode: str) -> None:
+        self._playlist_view_mode = mode
+        if mode in ("Icons", "PictureFlow"):
+            self.playlist_widget.setViewMode(QListWidget.ViewMode.IconMode)
+            self.playlist_widget.setSpacing(8)
+        else:
+            self.playlist_widget.setViewMode(QListWidget.ViewMode.ListMode)
+            self.playlist_widget.setSpacing(2)
+
+    def show_messages_dialog(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Messages")
+        dlg.resize(520, 320)
+        layout = QVBoxLayout(dlg)
+        log = QPlainTextEdit()
+        log.setReadOnly(True)
+        log.setPlainText("\n".join(self._log_lines) if self._log_lines else "No log messages recorded.")
+        layout.addWidget(log)
+        dlg.exec()
+
+    def show_preferences_dialog(self) -> None:
+        from .subtitle_service import load_api_key, save_api_key
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Simple Preferences")
+        dlg.resize(440, 200)
+        layout = QFormLayout(dlg)
+        api_edit = QLineEdit(load_api_key())
+        api_edit.setPlaceholderText("OpenSubtitles API key (optional)")
+        sub_size = QSpinBox()
+        sub_size.setRange(0, 96)
+        sub_size.setSpecialValueText("Default")
+        sub_size.setValue(self.engine._sub_font_size)
+        save_btn = QPushButton("Save")
+        save_btn.clicked.connect(
+            lambda: (
+                save_api_key(api_edit.text()),
+                self.engine.set_subtitle_style(sub_size.value(), self.engine._sub_margin, self.engine._sub_color),
+                self.statusBar().showMessage("Preferences saved", 2500),
+                dlg.accept(),
+            )
+        )
+        layout.addRow("OpenSubtitles API Key:", api_edit)
+        layout.addRow("Subtitle Font Size:", sub_size)
+        layout.addRow(save_btn)
+        dlg.exec()
+
+    def _set_rotation(self, rotate_type: Optional[str], label: str) -> None:
+        self.engine.set_rotation(rotate_type)
+        self.show_osd(f"Video: {label}")
+
+    def toggle_record(self) -> None:
+        vids = Path.home() / "Videos"
+        recording, path = self.engine.toggle_recording(str(vids))
+        if path is None:
+            self.show_osd("No media to record")
+            return
+        msg = f"Recording -> {Path(path).name}" if recording else f"Saved recording: {Path(path).name}"
+        self.show_osd(msg)
+        self.statusBar().showMessage(msg, 4000)
+
+    def convert_media_dialog(self) -> None:
+        src, _ = QFileDialog.getOpenFileName(self, "Select Media to Convert", "", VIDEO_FILTER)
+        if not src:
+            return
+        default_out = str(Path(src).with_suffix(".converted.mp4"))
+        dest, _ = QFileDialog.getSaveFileName(self, "Save Converted MP4", default_out, "MP4 Video (*.mp4)")
+        if not dest:
+            return
+        self._converter_player = self.engine.start_convert(src, dest)
+        self.show_osd("Converting in background...")
+        self.statusBar().showMessage(f"Converting {Path(src).name} -> {Path(dest).name}", 5000)
+
+    def open_subtitle_style_dialog(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Subtitle Appearance")
+        layout = QFormLayout(dlg)
+
+        size_spin = QSpinBox()
+        size_spin.setRange(0, 96)
+        size_spin.setSpecialValueText("Default")
+        size_spin.setValue(self.engine._sub_font_size)
+
+        margin_spin = QSpinBox()
+        margin_spin.setRange(0, 200)
+        margin_spin.setSuffix(" px")
+        margin_spin.setValue(self.engine._sub_margin)
+
+        color_combo = QComboBox()
+        for label, val in (("White", 0xFFFFFF), ("Yellow", 0xFFFF00), ("Cyan", 0x00FFFF), ("Green", 0x00FF00)):
+            color_combo.addItem(label, val)
+        idx = color_combo.findData(self.engine._sub_color)
+        if idx >= 0:
+            color_combo.setCurrentIndex(idx)
+
+        apply_btn = QPushButton("Apply")
+        apply_btn.clicked.connect(
+            lambda: (
+                self.engine.set_subtitle_style(size_spin.value(), margin_spin.value(), int(color_combo.currentData())),
+                self.show_osd("Subtitle style updated"),
+                dlg.accept(),
+            )
+        )
+        layout.addRow("Font Size (px):", size_spin)
+        layout.addRow("Bottom Position Margin:", margin_spin)
+        layout.addRow("Font Color:", color_combo)
+        layout.addRow(apply_btn)
+        dlg.exec()
+
+    def _adjust_audio_delay(self, delta_ms: int) -> None:
+        new_delay = self.engine.get_audio_delay_ms() + delta_ms
+        self.engine.set_audio_delay_ms(new_delay)
+        msg = f"Audio delay: {new_delay} ms"
+        self.show_osd(msg)
+        self.statusBar().showMessage(msg, 2500)
+
+    def frame_step(self) -> None:
+        self.engine.next_frame()
+        self.show_osd("Next frame")
+
+    def toggle_ab_loop(self) -> None:
+        pos = self.engine.get_time_ms()
+        if self._ab_start_ms is None:
+            self._ab_start_ms = pos
+            self._ab_end_ms = None
+            self.show_osd(f"A-B Loop: A = {format_time_ms(pos)}")
+        elif self._ab_end_ms is None:
+            if pos > self._ab_start_ms:
+                self._ab_end_ms = pos
+                self.show_osd(f"A-B Loop: {format_time_ms(self._ab_start_ms)} -> {format_time_ms(pos)}")
+            else:
+                self._ab_start_ms = pos
+        else:
+            self._ab_start_ms = None
+            self._ab_end_ms = None
+            self.show_osd("A-B Loop: Cleared")
+
+    def _set_repeat_mode(self, mode: str) -> None:
+        self._repeat_mode = mode
+        self.show_osd(f"Repeat: {mode.title()}")
+
+    def _set_shuffle(self, enabled: bool) -> None:
+        self._shuffle = enabled
+        self.show_osd("Shuffle: On" if enabled else "Shuffle: Off")
+
+    def open_effects_dialog(self, initial_tab: int = 0) -> None:
+        from .effects_dialog import EffectsDialog
+
+        dlg = EffectsDialog(self.engine, initial_tab=initial_tab, parent=self)
+        dlg.show()
+
+    def open_subtitle_file_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Load Subtitle File", "", SUBTITLE_FILTER)
+        if path:
+            self._load_subtitle_file(path)
+
+    def _show_cc_menu(self) -> None:
+        """Popup menu on CC button: Download, Load local file, switch track, or sync."""
+        menu = QMenu(self)
+        menu.addAction("Download Subtitles... (S)", self.open_subtitle_dialog)
+        menu.addAction("Load Subtitle File...", self.open_subtitle_file_dialog)
+        menu.addSeparator()
+
+        tracks = self.engine.get_subtitle_tracks()
+        current = self.engine.get_current_subtitle_track()
+        if not tracks:
+            act = menu.addAction("No subtitle tracks loaded")
+            act.setEnabled(False)
+        else:
+            for tid, name in tracks:
+                act = QAction(name, self, checkable=True, checked=(tid == current))
+                act.triggered.connect(lambda _=False, t=tid: self.engine.set_subtitle_track(t))
+                menu.addAction(act)
+
+        menu.addSeparator()
+        menu.addAction("Auto-Sync Subtitles (Shift+G)", self.auto_sync_subtitles)
+        menu.addAction("Delay -0.5s", lambda: self._adjust_sub_delay(-500))
+        menu.addAction("Delay +0.5s", lambda: self._adjust_sub_delay(500))
+
+        pos = self.sub_dl_btn.mapToGlobal(QPoint(0, -menu.sizeHint().height()))
+        menu.exec(pos)
+
+    def open_subtitle_dialog(self) -> None:
+        from .subtitle_dialog import SubtitleDialog
+
+        video_path = self.engine.current_source
+        if video_path and "://" in video_path:
+            video_path = None
+        dlg = SubtitleDialog(video_path=video_path, parent=self)
+        dlg.subtitle_downloaded.connect(self._load_subtitle_file)
+        dlg.exec()
+
+    def cycle_subtitle_or_download(self) -> None:
+        tracks = self.engine.get_subtitle_tracks()
+        if len(tracks) <= 1:
+            self.open_subtitle_dialog()
+            return
+        chosen_name = self.engine.cycle_subtitle_track()
+        self._update_cc_button()
+        if chosen_name:
+            self.statusBar().showMessage(f"Subtitle: {chosen_name}", 2500)
+
+    def _load_subtitle_file(self, path: str) -> None:
+        ok = self.engine.add_subtitle_file(path)
+        if ok:
+            self._active_srt_path = path
+        self._update_cc_button()
+        name = Path(path).name
+        msg = f"Subtitle: {name}" if ok else f"Failed to load subtitle: {name}"
+        self.show_osd(msg)
+        self.statusBar().showMessage(msg, 4000)
+
+    def auto_sync_subtitles(self) -> None:
+        from .autosync_service import auto_sync_subtitles as run_autosync, find_matching_srt
+
+        src = self.engine.current_source
+        if not src or "://" in src:
+            self.show_osd("Auto-Sync requires a local video file")
+            return
+
+        srt = self._active_srt_path or find_matching_srt(src)
+        if not srt or not Path(srt).is_file():
+            self.show_osd("Load an .srt subtitle file first")
+            return
+
+        pos_ms = self.engine.get_time_ms()
+        self.show_osd("Auto-Sync: Listening to audio...")
+        self.statusBar().showMessage("Auto-Syncing subtitles in background...")
+
+        class _SyncThread(QThread):
+            done = Signal(int, float)
+            err = Signal(str)
+
+            def __init__(self, v: str, s: str, p: int, eng: VLCEngine) -> None:
+                super().__init__()
+                self.v, self.s, self.p, self.eng = v, s, p, eng
+
+            def run(self) -> None:
+                try:
+                    offset_ms, conf = run_autosync(self.v, self.s, self.p, self.eng)
+                    self.done.emit(offset_ms, conf)
+                except Exception as exc:
+                    self.err.emit(str(exc))
+
+        worker = _SyncThread(src, srt, pos_ms, self.engine)
+        worker.done.connect(self._on_autosync_done)
+        worker.err.connect(lambda e: self.show_osd(f"Auto-Sync failed: {e}"))
+        self._autosync_worker = worker
+        worker.start()
+
+    def _on_autosync_done(self, offset_ms: int, confidence: float) -> None:
+        if confidence < 1.2:
+            self.show_osd("Auto-Sync: Not enough clear speech here (try dialogue)")
+            self.statusBar().showMessage("Auto-Sync: low speech confidence", 4000)
+            return
+        if offset_ms == 0:
+            self.show_osd("Subtitles are already in sync")
+            self.statusBar().showMessage(f"Subtitles already in sync (confidence {confidence:.1f})", 4000)
+            return
+        self.engine.set_subtitle_delay_ms(offset_ms)
+        sign = "+" if offset_ms >= 0 else ""
+        msg = f"Auto-Synced: {sign}{offset_ms} ms"
+        self.show_osd(msg)
+        self.statusBar().showMessage(f"{msg} (confidence {confidence:.1f})", 4000)
+
+    def _adjust_sub_delay(self, delta_ms: int, reset: bool = False) -> None:
+        new_delay = 0 if reset else self.engine.get_subtitle_delay_ms() + delta_ms
+        self.engine.set_subtitle_delay_ms(new_delay)
+        msg = f"Subtitle delay: {new_delay} ms"
+        self.show_osd(msg)
+        self.statusBar().showMessage(msg, 2500)
+
+    def check_for_updates(self) -> None:
+        dlg = UpdateDialog(self)
+        dlg.exec()
+
+    def _show_about(self) -> None:
+        QMessageBox.about(
+            self,
+            "About Video King",
+            f"Video King {__version__}\n"
+            "Created by Blueking (BlueKing Studios)\n\n"
+            "Powered by LibVLC & PySide6.\n"
+            "Includes always-on-top Picture-in-Picture with subtitles, "
+            "AI subtitle auto-sync, and async subtitle downloading.",
+        )
+
+    # --- Floating PiP & Fullscreen ---
+
+    def toggle_pip(self) -> None:
+        if self._is_pip:
+            self.exit_pip()
+        else:
+            self.enter_pip()
+
+    def enter_pip(self) -> None:
+        if self._is_pip:
+            return
+        if self.isFullScreen():
+            self._fs_hover_timer.stop()
+            self.fs_overlay.hide()
+            if self._was_maximized_before_fs:
+                self.showMaximized()
+            else:
+                self.showNormal()
+            self._sync_chrome_visibility()
+
+        self._is_pip = True
+        self.video_stack.setCurrentIndex(2)
+        self.video_container_layout.removeWidget(self.video_surface)
+        self.pip_window.attach_surface(self.video_surface)
+        self.engine.bind_hwnd(int(self.video_surface.winId()))
+        self.pip_window.show_pip()
+
+    def exit_pip(self) -> None:
+        if not self._is_pip:
+            return
+        self._is_pip = False
+        self.pip_window.hide_pip()
+        self.pip_window.layout_box.removeWidget(self.video_surface)
+        self.video_container_layout.addWidget(self.video_surface)
+        self.engine.bind_hwnd(int(self.video_surface.winId()))
+        if self.engine.current_source is None:
+            self.video_stack.setCurrentIndex(0)
+        else:
+            self.video_stack.setCurrentIndex(1)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self._sync_chrome_visibility()
+
+    def _reposition_fs_overlay(self) -> None:
+        w = min(680, max(360, self.width() - 80))
+        h = 72
+        x = self.x() + (self.width() - w) // 2
+        y = self.y() + self.height() - h - 18
+        self.fs_overlay.setGeometry(x, y, w, h)
+
+    def _check_fullscreen_hover(self) -> None:
+        if not self.isFullScreen():
+            self._fs_hover_timer.stop()
+            self.fs_overlay.hide()
+            return
+        cursor = QCursor.pos()
+        moved = cursor != self._fs_last_cursor
+        self._fs_last_cursor = cursor
+        over_bar = self.fs_overlay.isVisible() and self.fs_overlay.geometry().contains(cursor)
+        if moved or over_bar or self.fs_overlay.is_seeking:
+            self._fs_idle_ticks = 0
+            if not self.fs_overlay.isVisible():
+                self._reposition_fs_overlay()
+                self.fs_overlay.show()
+                self.fs_overlay.raise_()
+        else:
+            self._fs_idle_ticks += 1
+            if self._fs_idle_ticks >= 25 and self.fs_overlay.isVisible():
+                self.fs_overlay.hide()
+
+    def toggle_fullscreen(self) -> None:
+        if self.isFullScreen():
+            self._fs_hover_timer.stop()
+            self.fs_overlay.hide()
+            if self._was_maximized_before_fs:
+                self.showMaximized()
+            else:
+                self.showNormal()
+            self._sync_chrome_visibility()
+        else:
+            self._was_maximized_before_fs = self.isMaximized()
+            self.menuBar().hide()
+            self.controls_bar.hide()
+            self.statusBar().hide()
+            self.showFullScreen()
+            self._fs_last_cursor = QCursor.pos()
+            self._fs_idle_ticks = 0
+            self._reposition_fs_overlay()
+            self.fs_overlay.show()
+            self.fs_overlay.raise_()
+            self._fs_hover_timer.start()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if not self._status_bar_act.isChecked() or self._minimal_mode or self.isFullScreen():
+            if self.statusBar().isVisible():
+                self.statusBar().hide()
+
+    def _exit_fullscreen_or_pip(self) -> None:
+        if self._is_pip:
+            self.exit_pip()
+        elif self.isFullScreen():
+            self.toggle_fullscreen()
+
+    # --- Drag & Drop ---
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        urls = event.mimeData().urls()
+        if not urls:
+            return
+        first_media_idx: Optional[int] = None
+        for url in urls:
+            local = url.toLocalFile()
+            if not local:
+                continue
+            if local.lower().endswith(SUBTITLE_EXTENSIONS):
+                self._load_subtitle_file(local)
+            else:
+                self._add_to_playlist(local)
+                if first_media_idx is None:
+                    first_media_idx = len(self._playlist) - 1
+        if first_media_idx is not None:
+            self._play_playlist_index(first_media_idx)
+
+    def closeEvent(self, event) -> None:
+        self._save_current_position()
+        self._ui_timer.stop()
+        self._fs_hover_timer.stop()
+        self.fs_overlay.hide()
+        self.seek_slider._tooltip.hide()
+        self.osd.hide()
+        self.pip_window.hide_pip()
+        self.engine.release()
+        super().closeEvent(event)

@@ -1,0 +1,29 @@
+[project]
+name = "floating-vlc"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Samuel Adeniran", email = "samueladeniran016@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "onnxruntime>=1.32.0",
+    "pyside6>=6.12.1",
+    "python-vlc>=3.0.21203",
+    "requests>=2.34.2",
+]
+
+[project.scripts]
+video-king = "floating_vlc.app:main"
+floating-vlc = "floating_vlc.app:main"
+
+[build-system]
+requires = ["uv_build>=0.12.23,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pillow>=13.0.0",
+    "pyinstaller>=6.22.3",
+]
