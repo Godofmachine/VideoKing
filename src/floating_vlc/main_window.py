@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import random
 from pathlib import Path
 from typing import Optional
@@ -76,7 +77,7 @@ from .pip_window import (
     format_time_ms,
 )
 from .subtitle_service import SUBTITLE_EXTENSIONS, load_config, save_config
-from .updater import UpdateDialog
+from .updater import DEFAULT_UPDATE_SOURCE, UpdateDialog, _CheckWorker
 from .vlc_engine import VLCEngine
 
 VIDEO_RATIO_PRESETS: list[tuple[str, Optional[str]]] = [
@@ -444,6 +445,7 @@ class MainWindow(QMainWindow):
         self._pending_resume_ms: Optional[int] = None
         self._active_srt_path: Optional[str] = None
         self._autosync_worker: Optional[QThread] = None
+        self._bg_update_worker: Optional[_CheckWorker] = None
         self._bookmarks: list[tuple[str, int]] = []
         self._playlist: list[str] = []
         self._playlist_index: int = -1
@@ -453,6 +455,8 @@ class MainWindow(QMainWindow):
         self._build_shortcuts()
 
         self.engine.bind_hwnd(int(self.video_surface.winId()))
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            QTimer.singleShot(4000, self._background_update_check)
 
         self._ui_timer = QTimer(self)
         self._ui_timer.setInterval(200)
@@ -1772,6 +1776,18 @@ class MainWindow(QMainWindow):
         msg = f"Subtitle delay: {new_delay} ms"
         self.show_osd(msg)
         self.statusBar().showMessage(msg, 2500)
+
+    def _background_update_check(self) -> None:
+        self._bg_update_worker = _CheckWorker(DEFAULT_UPDATE_SOURCE)
+        self._bg_update_worker.finished_ok.connect(self._on_bg_update_found)
+        self._bg_update_worker.start()
+
+    def _on_bg_update_found(self, info) -> None:
+        if info.has_update and info.download_url:
+            self.statusBar().showMessage(
+                f"VideoKing {info.latest_version} available — open Help → Check for Updates to install",
+                10000,
+            )
 
     def check_for_updates(self) -> None:
         dlg = UpdateDialog(self)

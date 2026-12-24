@@ -1,10 +1,10 @@
 [Setup]
 AppId={{8E3C6B42-7A1E-4C2B-9D81-5F2B8A10E401}
-AppName=Video King
+AppName=VideoKing
 AppVersion=0.1.0
 AppPublisher=Blueking (BlueKing Studios)
-DefaultDirName={autopf}\Video King
-DefaultGroupName=Video King
+DefaultDirName={autopf}\VideoKing
+DefaultGroupName=VideoKing
 AllowNoIcons=yes
 OutputDir=..\dist
 OutputBaseFilename=VideoKingSetup
@@ -26,9 +26,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\dist\VideoKing\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Video King"; Filename: "{app}\VideoKing.exe"; IconFilename: "{app}\VideoKing.exe"
-Name: "{group}\Uninstall Video King"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Video King"; Filename: "{app}\VideoKing.exe"; IconFilename: "{app}\VideoKing.exe"; Tasks: desktopicon
+Name: "{group}\VideoKing"; Filename: "{app}\VideoKing.exe"; IconFilename: "{app}\VideoKing.exe"
+Name: "{group}\Uninstall VideoKing"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\VideoKing"; Filename: "{app}\VideoKing.exe"; IconFilename: "{app}\VideoKing.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\VideoKing.exe"; Description: "{cm:LaunchProgram,Video King}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\VideoKing.exe"; Description: "{cm:LaunchProgram,VideoKing}"; Flags: nowait postinstall skipifsilent

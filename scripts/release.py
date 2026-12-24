@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -50,11 +51,19 @@ def main() -> int:
     subprocess.check_call(["git", "add", "."], cwd=ROOT)
     subprocess.check_call(["git", "commit", "-m", f"Release {tag}"], cwd=ROOT)
     subprocess.check_call(["git", "tag", tag], cwd=ROOT)
+    subprocess.check_call(["git", "push", "origin", "main", "--tags"], cwd=ROOT)
 
-    print("\nRelease built and tagged:", tag)
-    print("Next steps:")
-    print(f"  1. git push origin main --tags")
-    print(f"  2. On GitHub, create Release {tag} and upload dist/VideoKingSetup.exe")
+    gh = shutil.which("gh")
+    setup_exe = ROOT / "dist" / "VideoKingSetup.exe"
+    if gh and setup_exe.is_file():
+        subprocess.check_call(
+            [gh, "release", "create", tag, str(setup_exe), "--generate-notes"],
+            cwd=ROOT,
+        )
+        print(f"\nPublished GitHub Release {tag} with {setup_exe.name}!")
+    else:
+        print("\nRelease built, tagged, and pushed:", tag)
+        print("Install GitHub CLI (`winget install GitHub.cli` + `gh auth login`) or upload dist/VideoKingSetup.exe manually.")
     return 0
 
 

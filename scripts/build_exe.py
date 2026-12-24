@@ -47,7 +47,9 @@ def main() -> int:
         "PySide6.QtQml",
         "--exclude-module",
         "PySide6.Qt3DCore",
-        # Bundle 64-bit LibVLC DLLs and Silero VAD ONNX model
+        # Bundle 64-bit LibVLC DLLs, Silero VAD ONNX model, and certifi CA bundle
+        "--collect-data",
+        "certifi",
         "--add-data",
         f"{LIBVLC};vendor/libvlc",
         "--add-data",

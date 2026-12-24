@@ -273,7 +273,9 @@ class UpdateDialog(QDialog):
             subprocess.Popen(
                 [
                     installer_path,
-                    "/SILENT",
+                    "/VERYSILENT",
+                    "/SUPPRESSMSGBOXES",
+                    "/NORESTART",
                     "/CLOSEAPPLICATIONS",
                     "/RESTARTAPPLICATIONS",
                 ],
