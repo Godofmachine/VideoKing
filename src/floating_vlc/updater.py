@@ -209,7 +209,7 @@ class UpdateDialog(QDialog):
 
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
-        self.install_btn = QPushButton("Download & Install Update")
+        self.install_btn = QPushButton("Download && Install Update")
         self.install_btn.setObjectName("primaryBtn")
         self.install_btn.setEnabled(False)
         self.install_btn.clicked.connect(self.start_install)
