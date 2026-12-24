@@ -469,6 +469,29 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(parse_cineking_url(hls), hls)
         self.assertFalse(is_web_embed_url(hls))
 
+    def test_settings_persisted_across_restart(self) -> None:
+        tmp_cfg_dir = self.tmp_path / "cfg"
+        tmp_cfg_file = tmp_cfg_dir / "config.json"
+        with (
+            patch.object(sub_svc, "CONFIG_DIR", tmp_cfg_dir),
+            patch.object(sub_svc, "CONFIG_FILE", tmp_cfg_file),
+        ):
+            win1 = MainWindow()
+            try:
+                win1._status_bar_act.setChecked(False)
+                win1._on_volume_changed(55)
+                win1._adv_ctrl_act.setChecked(True)
+            finally:
+                win1.close()
+
+            win2 = MainWindow()
+            try:
+                self.assertFalse(win2._status_bar_act.isChecked())
+                self.assertEqual(win2.engine.get_volume(), 55)
+                self.assertTrue(win2._adv_ctrl_act.isChecked())
+            finally:
+                win2.close()
+
 
 if __name__ == "__main__":
     unittest.main()

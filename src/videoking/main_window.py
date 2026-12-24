@@ -468,9 +468,11 @@ class MainWindow(QMainWindow):
         self._playlist: list[str] = []
         self._playlist_index: int = -1
 
+        self._restoring_settings = False
         self._build_ui()
         self._build_menus()
         self._build_shortcuts()
+        self._restore_settings(cfg)
 
         self.engine.bind_hwnd(int(self.video_surface.winId()))
         if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
@@ -942,7 +944,7 @@ class MainWindow(QMainWindow):
         self._adv_ctrl_act.toggled.connect(self._toggle_advanced_controls)
         view_menu.addAction(self._adv_ctrl_act)
         self._status_bar_act = QAction("Status Bar", self, checkable=True, checked=True)
-        self._status_bar_act.toggled.connect(lambda _on: self._sync_chrome_visibility())
+        self._status_bar_act.toggled.connect(self._on_status_bar_toggled)
         view_menu.addAction(self._status_bar_act)
 
         # Help
@@ -1253,6 +1255,92 @@ class MainWindow(QMainWindow):
         cfg["recent_media"] = self._recent_media[:15]
         cfg["playback_positions"] = self._saved_positions
         save_config(cfg)
+
+    def _on_status_bar_toggled(self, _on: bool) -> None:
+        self._sync_chrome_visibility()
+        self._save_settings()
+
+    def _save_settings(self) -> None:
+        if getattr(self, "_restoring_settings", False):
+            return
+        cfg = load_config()
+        cfg["settings"] = {
+            "volume": self.engine.get_volume(),
+            "muted": self.engine.is_muted(),
+            "status_bar": self._status_bar_act.isChecked(),
+            "always_on_top": self._always_on_top_act.isChecked(),
+            "minimal_mode": self._minimal_act.isChecked(),
+            "advanced_controls": self._adv_ctrl_act.isChecked(),
+            "docked_playlist": self._docked_act.isChecked(),
+            "playlist_visible": self.playlist_panel.isVisible(),
+            "playlist_view_mode": self._playlist_view_mode,
+            "show_remaining_time": self._show_remaining_time,
+            "repeat_mode": self._repeat_mode,
+            "shuffle": self._shuffle,
+            "playback_rate": float(self.speed_combo.currentData() or 1.0),
+            "window_width": self.width(),
+            "window_height": self.height(),
+            "window_maximized": self.isMaximized(),
+        }
+        save_config(cfg)
+
+    def _restore_settings(self, cfg: dict) -> None:
+        s = cfg.get("settings")
+        if not isinstance(s, dict):
+            return
+        self._restoring_settings = True
+        try:
+            if "window_width" in s and "window_height" in s:
+                self.resize(max(480, int(s["window_width"])), max(320, int(s["window_height"])))
+            if "volume" in s:
+                vol = max(0, min(125, int(s["volume"])))
+                self.engine.set_volume(vol)
+                self.volume_ramp.set_volume(vol)
+            if s.get("muted"):
+                self.engine.set_mute(True)
+                self.volume_ramp.set_muted(True)
+                self.mute_btn.setIcon(self._ic_vol_mute)
+            if "show_remaining_time" in s:
+                self._show_remaining_time = bool(s["show_remaining_time"])
+            if s.get("repeat_mode") in ("off", "one", "all"):
+                self._repeat_mode = s["repeat_mode"]
+            if "shuffle" in s:
+                self._shuffle = bool(s["shuffle"])
+            if "playback_rate" in s:
+                target_rate = float(s["playback_rate"])
+                for i in range(self.speed_combo.count()):
+                    if abs(float(self.speed_combo.itemData(i)) - target_rate) < 0.01:
+                        self.speed_combo.setCurrentIndex(i)
+                        break
+            if "docked_playlist" in s:
+                self._docked_act.setChecked(bool(s["docked_playlist"]))
+            if s.get("playlist_view_mode") in ("List", "Icons"):
+                self._playlist_view_mode = s["playlist_view_mode"]
+            if "playlist_visible" in s:
+                self.playlist_panel.setVisible(bool(s["playlist_visible"]))
+            if "advanced_controls" in s:
+                self._adv_ctrl_act.setChecked(bool(s["advanced_controls"]))
+            if "always_on_top" in s:
+                aot = bool(s["always_on_top"])
+                self._always_on_top_act.blockSignals(True)
+                self._always_on_top_act.setChecked(aot)
+                self._always_on_top_act.blockSignals(False)
+                if aot:
+                    self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+            if "minimal_mode" in s:
+                mm = bool(s["minimal_mode"])
+                self._minimal_mode = mm
+                self._minimal_act.blockSignals(True)
+                self._minimal_act.setChecked(mm)
+                self._minimal_act.blockSignals(False)
+            if "status_bar" in s:
+                sb = bool(s["status_bar"])
+                self._status_bar_act.blockSignals(True)
+                self._status_bar_act.setChecked(sb)
+                self._status_bar_act.blockSignals(False)
+            self._sync_chrome_visibility()
+        finally:
+            self._restoring_settings = False
 
     def play_previous(self) -> None:
         if self._playlist_index > 0:
@@ -2000,6 +2088,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._save_current_position()
+        self._save_settings()
         self._stop_web_embed()
         self._ui_timer.stop()
         self._fs_hover_timer.stop()
