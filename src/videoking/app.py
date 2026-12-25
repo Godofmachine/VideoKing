@@ -354,10 +354,11 @@ QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
 
 
 def main() -> int:
-    try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("BlueKingStudios.VideoKing.1")
-    except Exception:
-        pass
+    if not getattr(sys, "frozen", False):
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("BlueKingStudios.VideoKing.1")
+        except Exception:
+            pass
 
     app = QApplication(sys.argv)
     app.setApplicationName("VideoKing")
