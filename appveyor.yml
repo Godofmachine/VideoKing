@@ -13,9 +13,10 @@ for:
         - image: Visual Studio 2022
     install:
       - ps: |
-          irm https://astral.sh/uv/install.ps1 | iex
-          $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
-          uv python install 3.13
+          $py = "C:\Python313-x64\python.exe"
+          if (-not (Test-Path $py)) { $py = "python" }
+          & $py -m pip install -q uv
+          $env:Path = "C:\Python313-x64\Scripts;$env:USERPROFILE\.local\bin;$env:Path"
           uv sync
           uv run python scripts/setup_libvlc.py
           New-Item -ItemType Directory -Force -Path "vendor/models" | Out-Null

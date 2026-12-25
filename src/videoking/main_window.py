@@ -735,7 +735,7 @@ class MainWindow(QMainWindow):
         self.eq_btn.setToolTip("Adjustments and Effects (Ctrl+E)")
         self.playlist_btn.setToolTip("Toggle Playlist (L)")
         self.sub_dl_btn.setToolTip("Subtitles: Load file, switch track, or download (S / V)")
-        self.pip_btn.setToolTip("Always-on-top Picture-in-Picture with Subtitles (P)")
+        self.pip_btn.setToolTip("Always-on-top Picture-in-Picture with Subtitles (Shift+P)")
 
         self.play_btn.clicked.connect(self.toggle_play)
         self.prev_btn.clicked.connect(self.play_previous)
@@ -871,7 +871,7 @@ class MainWindow(QMainWindow):
         self.video_track_menu.aboutToShow.connect(self._populate_video_track_menu)
         video_menu.addSeparator()
         video_menu.addAction("Fullscreen (F)", self.toggle_fullscreen)
-        video_menu.addAction("Floating Picture-in-Picture (P)", self.toggle_pip)
+        video_menu.addAction("Floating Picture-in-Picture (Shift+P)", self.toggle_pip)
         fit_act = QAction("Always Fit Window", self, checkable=True, checked=True)
         fit_act.toggled.connect(lambda on: self.engine.set_video_scale(0.0 if on else 1.0))
         video_menu.addAction(fit_act)
@@ -946,7 +946,7 @@ class MainWindow(QMainWindow):
             act = QAction(mode_label, self, checkable=True, checked=(self._playlist_view_mode == mode_label))
             act.triggered.connect(lambda _=False, m=mode_label: self.set_playlist_view_mode(m))
             pl_mode_menu.addAction(act)
-        self.view_menu.addAction("Floating PiP (P)", self.toggle_pip)
+        self.view_menu.addAction("Floating PiP (Shift+P)", self.toggle_pip)
         self.view_menu.addSeparator()
         self.view_menu.addAction(self._always_on_top_act)
         self.view_menu.addSeparator()
@@ -991,9 +991,16 @@ class MainWindow(QMainWindow):
         self._bind_shortcut("Ctrl+Alt+Right", lambda: self._seek_with_osd(300_000))
         self._bind_shortcut("Up", lambda: self._adjust_volume(5))
         self._bind_shortcut("Down", lambda: self._adjust_volume(-5))
+        self._bind_shortcut("Ctrl+Up", lambda: self._adjust_volume(5))
+        self._bind_shortcut("Ctrl+Down", lambda: self._adjust_volume(-5))
         self._bind_shortcut("M", self.toggle_mute)
         self._bind_shortcut("F", self.toggle_fullscreen)
-        self._bind_shortcut("P", self.toggle_pip)
+        self._bind_shortcut("Shift+P", self.toggle_pip)
+        self._bind_shortcut("N", self.play_next)
+        self._bind_shortcut("P", self.play_previous)
+        self._bind_shortcut("T", self._show_time_osd)
+        self._bind_shortcut("R", self._toggle_shuffle)
+        self._bind_shortcut("Shift+L", self._cycle_repeat_mode)
         self._bind_shortcut("S", self.open_subtitle_dialog)
         self._bind_shortcut("V", self.cycle_subtitle_track)
         self._bind_shortcut("B", self.cycle_audio_track)
@@ -1008,6 +1015,8 @@ class MainWindow(QMainWindow):
         self._bind_shortcut("E", self.frame_step)
         self._bind_shortcut("[", lambda: self._step_speed(-1))
         self._bind_shortcut("]", lambda: self._step_speed(1))
+        self._bind_shortcut("-", lambda: self._step_speed(-1))
+        self._bind_shortcut("+", lambda: self._step_speed(1))
         self._bind_shortcut("=", lambda: self.speed_combo.setCurrentIndex(2))
         self._bind_shortcut("L", self.toggle_playlist)
         self._bind_shortcut("Escape", self._exit_fullscreen_or_pip)
@@ -1034,9 +1043,32 @@ class MainWindow(QMainWindow):
                 act.triggered.connect(lambda _=False, t=tid: self.engine.set_audio_track(t))
                 track_menu.addAction(act)
         self.audio_menu.addSeparator()
+        dev_menu = self.audio_menu.addMenu("Audio Device")
+        devices = self.engine.get_audio_devices()
+        if not devices:
+            act = dev_menu.addAction("Default")
+            act.setEnabled(False)
+        else:
+            for dev_id, desc in devices:
+                dev_menu.addAction(desc, lambda _=False, d=dev_id, lb=desc: (self.engine.set_audio_device(d), self.show_osd(f"Audio Device: {lb}")))
         stereo_menu = self.audio_menu.addMenu("Stereo Mode")
         for label, ch in (("Stereo", 1), ("Reverse Stereo", 2), ("Left", 3), ("Right", 4), ("Dolby Surround", 5)):
             stereo_menu.addAction(label, lambda _=False, c=ch: self.engine.set_stereo_mode(c))
+        vis_menu = self.audio_menu.addMenu("Visualizations")
+        cur_vis = self.engine._visualization
+        for label, vkey in (
+            ("Disable", None),
+            ("Spectrometer", "spectrometer"),
+            ("Scope", "scope"),
+            ("Spectrum", "spectrum"),
+            ("VU meter", "vuMeter"),
+            ("Goom", "goom"),
+            ("projectM", "projectm"),
+            ("3D spectrum", "glspectrum"),
+        ):
+            act = QAction(label, self, checkable=True, checked=(cur_vis == vkey))
+            act.triggered.connect(lambda _=False, vk=vkey, lb=label: (self.engine.set_visualization(vk), self.show_osd(f"Visualization: {lb}")))
+            vis_menu.addAction(act)
         self.audio_menu.addSeparator()
         self.audio_menu.addAction("Increase Volume", lambda: self._adjust_volume(5))
         self.audio_menu.addAction("Decrease Volume", lambda: self._adjust_volume(-5))
@@ -1444,6 +1476,26 @@ class MainWindow(QMainWindow):
     def _on_volume_changed(self, value: int) -> None:
         self.engine.set_volume(value)
         self.show_osd(f"Volume: {value}%")
+
+    def _show_time_osd(self) -> None:
+        pos = self.engine.get_time_ms()
+        length = self.engine.get_length_ms()
+        if length > 0:
+            self.show_osd(f"{format_time_ms(pos)} / {format_time_ms(length)}")
+        else:
+            self.show_osd(format_time_ms(pos))
+
+    def _toggle_shuffle(self) -> None:
+        self._shuffle = not self._shuffle
+        self._save_settings()
+        self.show_osd(f"Shuffle: {'On' if self._shuffle else 'Off'}")
+
+    def _cycle_repeat_mode(self) -> None:
+        order = ("off", "one", "all")
+        nxt = order[(order.index(self._repeat_mode) + 1) % len(order)]
+        self._set_repeat_mode(nxt)
+        self._save_settings()
+        self.show_osd(f"Repeat: {nxt.title()}")
 
     def _on_invert_wheel_toggled(self, enabled: bool) -> None:
         self._invert_wheel_volume = enabled

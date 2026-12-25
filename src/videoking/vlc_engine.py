@@ -49,6 +49,7 @@ class VLCEngine:
         self._sub_margin: int = 10
         self._sub_color: int = 0xFFFFFF
         self._recording_path: Optional[str] = None
+        self._visualization: Optional[str] = None
 
         self.instance: vlc.Instance = self._create_instance()
         self.player: vlc.MediaPlayer = self._create_player(self.instance)
@@ -99,6 +100,12 @@ class VLCEngine:
         if self._rotate_type:
             media.add_option(":video-filter=transform")
             media.add_option(f":transform-type={self._rotate_type}")
+        if self._visualization:
+            if self._visualization in ("spectrometer", "scope", "spectrum", "vuMeter"):
+                media.add_option(":audio-visual=visual")
+                media.add_option(f":effect-list={self._visualization}")
+            else:
+                media.add_option(f":audio-visual={self._visualization}")
         if sout_option:
             media.add_option(sout_option)
         self.player.set_media(media)
@@ -388,6 +395,41 @@ class VLCEngine:
 
     def set_crop(self, crop: Optional[str]) -> None:
         self.player.video_set_crop_geometry(crop.encode("utf-8") if crop else None)
+
+    def get_audio_devices(self) -> list[tuple[str, str]]:
+        """Return [(device_id, description), ...] for available LibVLC audio output devices."""
+        result: list[tuple[str, str]] = []
+        try:
+            head = self.player.audio_output_device_enum()
+            cur = head
+            while cur:
+                dev = cur.contents
+                dev_id = dev.psz_device.decode("utf-8", errors="replace") if dev.psz_device else ""
+                desc = dev.psz_description.decode("utf-8", errors="replace") if dev.psz_description else dev_id
+                if dev_id:
+                    result.append((dev_id, desc))
+                cur = dev.p_next
+            if head:
+                vlc.libvlc_audio_output_device_list_release(head)
+        except Exception:
+            pass
+        return result
+
+    def set_audio_device(self, device_id: str) -> None:
+        try:
+            self.player.audio_output_device_set(None, device_id.encode("utf-8"))
+        except Exception:
+            pass
+
+    def set_visualization(self, vis_key: Optional[str]) -> None:
+        """Set audio visualization ('spectrometer', 'scope', 'spectrum', 'vuMeter', 'goom', 'projectm', 'glspectrum', or None)."""
+        self._visualization = vis_key
+        if self._current_source:
+            was_playing = self.is_playing()
+            pos = self.get_time_ms()
+            self.load_media(self._current_source, auto_play=was_playing)
+            if pos > 0:
+                self.seek_ms(pos)
 
     def take_snapshot(self, output_dir: str) -> bool:
         return self.player.video_take_snapshot(0, output_dir, 0, 0) == 0

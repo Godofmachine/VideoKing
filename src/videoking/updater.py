@@ -479,12 +479,13 @@ class WelcomeDialog(QDialog):
         body.setReadOnly(True)
         if is_first_run:
             body.setPlainText(
-                "• Always-on-top Picture-in-Picture with Subtitles (press P)\n"
+                "• Always-on-top Picture-in-Picture with Subtitles (press Shift+P)\n"
                 "• Drag any edge or corner of PiP to resize smoothly\n"
+                "• Next / Previous in playlist or folder (press N / P)\n"
                 "• Async Subtitle Downloader (press S) — never freezes playback\n"
                 "• AI Subtitle Auto-Sync (press Shift+G)\n"
                 "• Online Streams & Live Sports (press Ctrl+K)\n"
-                "• Full VLC shortcuts: Space, F, Z (zoom), Shift/Alt/Ctrl + Left/Right"
+                "• Full VLC shortcuts: Space, F, Z (zoom), T (time), R (shuffle), Shift/Alt/Ctrl + Left/Right"
             )
         else:
             body.setPlainText(
