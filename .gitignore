@@ -6,3 +6,4 @@ vendor/
 dist/
 build/
 *.spec
+.env
