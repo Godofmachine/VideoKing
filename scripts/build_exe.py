@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -15,13 +16,15 @@ ICON_PATH = ROOT / "assets" / "video_king.ico"
 
 
 def main() -> int:
-    if not (LIBVLC / "libvlc.dll").exists():
+    is_win = sys.platform == "win32"
+    if is_win and not (LIBVLC / "libvlc.dll").exists():
         print("Error: vendor/libvlc/libvlc.dll not found. Run scripts/setup_libvlc.py first.")
         return 1
 
-    if not ICON_PATH.exists():
+    if is_win and not ICON_PATH.exists():
         subprocess.check_call([sys.executable, str(ROOT / "scripts" / "make_icon.py")], cwd=str(ROOT))
 
+    sep = os.pathsep
     cmd = [
         sys.executable,
         "-m",
@@ -31,8 +34,7 @@ def main() -> int:
         "--windowed",
         "--name",
         "VideoKing",
-        "--icon",
-        str(ICON_PATH),
+        *(["--icon", str(ICON_PATH)] if is_win and ICON_PATH.exists() else []),
         "--paths",
         str(ROOT / "src"),
         # Exclude unused heavy Qt modules to shrink bundle & speed up launch
@@ -48,13 +50,11 @@ def main() -> int:
         "PySide6.QtQml",
         "--exclude-module",
         "PySide6.Qt3DCore",
-        # Bundle 64-bit LibVLC DLLs, Silero VAD ONNX model, and certifi CA bundle
+        # Bundle certifi CA bundle, Silero VAD ONNX model, and (on Windows) 64-bit LibVLC DLLs
         "--collect-data",
         "certifi",
-        "--add-data",
-        f"{LIBVLC};vendor/libvlc",
-        "--add-data",
-        f"{MODELS};vendor/models",
+        *(["--add-data", f"{LIBVLC}{sep}vendor/libvlc"] if is_win and LIBVLC.is_dir() else []),
+        *(["--add-data", f"{MODELS}{sep}vendor/models"] if MODELS.is_dir() else []),
         str(ENTRY),
     ]
     print("Running:", " ".join(cmd))

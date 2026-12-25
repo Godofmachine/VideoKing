@@ -71,17 +71,26 @@ class VLCEngine:
         player.audio_set_volume(self._saved_volume)
         player.audio_set_mute(self._is_muted)
         if self._bound_hwnd is not None:
-            player.set_hwnd(self._bound_hwnd)
+            self._bind_window_to_player(player, self._bound_hwnd)
         return player
+
+    @staticmethod
+    def _bind_window_to_player(player: vlc.MediaPlayer, win_id: int) -> None:
+        if sys.platform.startswith("linux"):
+            player.set_xwindow(win_id)
+        elif sys.platform == "darwin":
+            player.set_nsobject(win_id)
+        else:
+            player.set_hwnd(win_id)
 
     @property
     def current_source(self) -> Optional[str]:
         return self._current_source
 
     def bind_hwnd(self, win_id: int) -> None:
-        """Attach LibVLC video rendering to a Qt widget's native Windows HWND."""
+        """Attach LibVLC video rendering to a Qt widget's native window handle."""
         self._bound_hwnd = win_id
-        self.player.set_hwnd(win_id)
+        self._bind_window_to_player(self.player, win_id)
 
     def load_media(self, source: str, auto_play: bool = True, sout_option: Optional[str] = None) -> None:
         """Load a local file path or network URL."""
