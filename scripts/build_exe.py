@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -57,7 +58,29 @@ def main() -> int:
         str(ENTRY),
     ]
     print("Running:", " ".join(cmd))
-    return subprocess.call(cmd, cwd=str(ROOT))
+    rc = subprocess.call(cmd, cwd=str(ROOT))
+    if rc == 0:
+        _prune_unused_bundle_files(ROOT / "dist" / "VideoKing" / "_internal")
+    return rc
+
+
+def _prune_unused_bundle_files(internal_dir: Path) -> None:
+    """Remove unused Qt/VLC files while keeping translations, AI Auto-Sync, and all playback codecs."""
+    if not internal_dir.is_dir():
+        return
+    removed_bytes = 0
+    pyside_dir = internal_dir / "PySide6"
+    for pattern in ("opengl32sw.dll", "Qt6Quick*.dll", "Qt6Qml*.dll", "Qt6Pdf*.dll"):
+        for p in pyside_dir.glob(pattern):
+            if p.is_file():
+                removed_bytes += p.stat().st_size
+                p.unlink(missing_ok=True)
+    for sub in ("gui", "lua"):
+        d = internal_dir / "vendor" / "libvlc" / "plugins" / sub
+        if d.is_dir():
+            removed_bytes += sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+            shutil.rmtree(d, ignore_errors=True)
+    print(f"Pruned {removed_bytes / 1024 / 1024:.1f} MB of unused Qt/VLC files.")
 
 
 if __name__ == "__main__":
