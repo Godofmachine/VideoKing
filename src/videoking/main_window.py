@@ -457,6 +457,7 @@ class MainWindow(QMainWindow):
         self._ab_end_ms: Optional[int] = None
         self._aspect_idx = 0
         self._crop_idx = 0
+        self._zoom_idx = 4
         cfg = load_config()
         self._recent_media: list[str] = list(cfg.get("recent_media", []))
         self._saved_positions: dict[str, int] = dict(cfg.get("playback_positions", {}))
@@ -980,6 +981,7 @@ class MainWindow(QMainWindow):
         self._bind_shortcut("B", self.cycle_audio_track)
         self._bind_shortcut("A", self.cycle_aspect_ratio)
         self._bind_shortcut("C", self.cycle_crop)
+        self._bind_shortcut("Z", self.cycle_zoom)
         self._bind_shortcut("G", lambda: self._adjust_sub_delay(-50))
         self._bind_shortcut("H", lambda: self._adjust_sub_delay(50))
         self._bind_shortcut("Shift+G", self.auto_sync_subtitles)
@@ -1444,6 +1446,18 @@ class MainWindow(QMainWindow):
         self._crop_idx = (self._crop_idx + 1) % len(VIDEO_RATIO_PRESETS)
         label, crop = VIDEO_RATIO_PRESETS[self._crop_idx]
         self._set_crop(crop, label)
+
+    def cycle_zoom(self) -> None:
+        presets = (
+            ("1:4 Quarter", 0.25),
+            ("1:2 Half", 0.5),
+            ("1:1 Original", 1.0),
+            ("2:1 Double", 2.0),
+            ("Fit Window", 0.0),
+        )
+        self._zoom_idx = (self._zoom_idx + 1) % len(presets)
+        label, scale = presets[self._zoom_idx]
+        self._set_zoom(scale, label)
 
     def cycle_audio_track(self) -> None:
         chosen = self.engine.cycle_audio_track()
