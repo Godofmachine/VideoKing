@@ -960,8 +960,16 @@ class MainWindow(QMainWindow):
 
     def _build_shortcuts(self) -> None:
         self._bind_shortcut("Space", self.toggle_play)
-        self._bind_shortcut("Left", lambda: self.engine.seek_relative_ms(-5_000))
-        self._bind_shortcut("Right", lambda: self.engine.seek_relative_ms(5_000))
+        self._bind_shortcut("Left", lambda: self._seek_with_osd(-5_000))
+        self._bind_shortcut("Right", lambda: self._seek_with_osd(5_000))
+        self._bind_shortcut("Shift+Left", lambda: self._seek_with_osd(-3_000))
+        self._bind_shortcut("Shift+Right", lambda: self._seek_with_osd(3_000))
+        self._bind_shortcut("Alt+Left", lambda: self._seek_with_osd(-10_000))
+        self._bind_shortcut("Alt+Right", lambda: self._seek_with_osd(10_000))
+        self._bind_shortcut("Ctrl+Left", lambda: self._seek_with_osd(-60_000))
+        self._bind_shortcut("Ctrl+Right", lambda: self._seek_with_osd(60_000))
+        self._bind_shortcut("Ctrl+Alt+Left", lambda: self._seek_with_osd(-300_000))
+        self._bind_shortcut("Ctrl+Alt+Right", lambda: self._seek_with_osd(300_000))
         self._bind_shortcut("Up", lambda: self._adjust_volume(5))
         self._bind_shortcut("Down", lambda: self._adjust_volume(-5))
         self._bind_shortcut("M", self.toggle_mute)
@@ -1475,6 +1483,15 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Subtitle: {chosen}", 2500)
         else:
             self.show_osd("No subtitle tracks")
+
+    def _seek_with_osd(self, delta_ms: int) -> None:
+        self.engine.seek_relative_ms(delta_ms)
+        secs = abs(delta_ms) // 1000
+        sign = "+" if delta_ms >= 0 else "-"
+        if secs >= 60 and secs % 60 == 0:
+            self.show_osd(f"{sign}{secs // 60} min")
+        else:
+            self.show_osd(f"{sign}{secs}s")
 
     def _toggle_remaining_time(self) -> None:
         self._show_remaining_time = not self._show_remaining_time
