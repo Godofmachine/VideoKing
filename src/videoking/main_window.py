@@ -79,7 +79,13 @@ from .pip_window import (
     format_time_ms,
 )
 from .subtitle_service import SUBTITLE_EXTENSIONS, load_config, save_config
-from .updater import UpdateDialog, get_update_manager
+from .updater import (
+    UpdateDialog,
+    WelcomeDialog,
+    get_auto_download_updates,
+    get_update_manager,
+    set_auto_download_updates,
+)
 from .vlc_engine import VLCEngine
 
 VIDEO_RATIO_PRESETS: list[tuple[str, Optional[str]]] = [
@@ -477,6 +483,7 @@ class MainWindow(QMainWindow):
 
         self.engine.bind_hwnd(int(self.video_surface.winId()))
         if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            QTimer.singleShot(600, self._maybe_show_welcome)
             QTimer.singleShot(4000, self._background_update_check)
 
         self._ui_timer = QTimer(self)
@@ -922,35 +929,43 @@ class MainWindow(QMainWindow):
         tools_menu.addAction("Preferences...", self.show_preferences_dialog, QKeySequence("Ctrl+P"))
 
         # View
-        view_menu = menu_bar.addMenu("&View")
-        view_menu.addAction("Playlist", self.toggle_playlist, QKeySequence("Ctrl+L"))
+        self.view_menu = menu_bar.addMenu("&View")
+        self._restart_update_act = QAction("● Restart to Update", self)
+        self._restart_update_act.setVisible(False)
+        self._restart_update_act.triggered.connect(lambda: get_update_manager().launch_installer_and_quit())
+        self.view_menu.addAction(self._restart_update_act)
+        self.view_menu.addAction("Playlist", self.toggle_playlist, QKeySequence("Ctrl+L"))
         self._docked_act = QAction("Docked Playlist", self, checkable=True, checked=True)
         self._docked_act.toggled.connect(self.set_docked_playlist)
-        view_menu.addAction(self._docked_act)
-        pl_mode_menu = view_menu.addMenu("Playlist View Mode")
+        self.view_menu.addAction(self._docked_act)
+        pl_mode_menu = self.view_menu.addMenu("Playlist View Mode")
         for mode_label in ("Icons", "Detailed List", "List", "PictureFlow"):
             act = QAction(mode_label, self, checkable=True, checked=(self._playlist_view_mode == mode_label))
             act.triggered.connect(lambda _=False, m=mode_label: self.set_playlist_view_mode(m))
             pl_mode_menu.addAction(act)
-        view_menu.addAction("Floating PiP (P)", self.toggle_pip)
-        view_menu.addSeparator()
-        view_menu.addAction(self._always_on_top_act)
-        view_menu.addSeparator()
+        self.view_menu.addAction("Floating PiP (P)", self.toggle_pip)
+        self.view_menu.addSeparator()
+        self.view_menu.addAction(self._always_on_top_act)
+        self.view_menu.addSeparator()
         self._minimal_act = QAction("Minimal Interface", self, checkable=True)
         self._minimal_act.setShortcut(QKeySequence("Ctrl+H"))
         self._minimal_act.toggled.connect(self.set_minimal_interface)
-        view_menu.addAction(self._minimal_act)
-        view_menu.addAction("Fullscreen Interface", self.toggle_fullscreen, QKeySequence("F11"))
+        self.view_menu.addAction(self._minimal_act)
+        self.view_menu.addAction("Fullscreen Interface", self.toggle_fullscreen, QKeySequence("F11"))
         self._adv_ctrl_act = QAction("Advanced Controls", self, checkable=True)
         self._adv_ctrl_act.toggled.connect(self._toggle_advanced_controls)
-        view_menu.addAction(self._adv_ctrl_act)
+        self.view_menu.addAction(self._adv_ctrl_act)
         self._status_bar_act = QAction("Status Bar", self, checkable=True, checked=True)
         self._status_bar_act.toggled.connect(self._on_status_bar_toggled)
-        view_menu.addAction(self._status_bar_act)
+        self.view_menu.addAction(self._status_bar_act)
 
         # Help
         help_menu = menu_bar.addMenu("&Help")
         help_menu.addAction("Check for Updates...", self.check_for_updates)
+        self._auto_dl_act = QAction("Automatically Download Updates", self, checkable=True)
+        self._auto_dl_act.setChecked(get_auto_download_updates())
+        self._auto_dl_act.toggled.connect(set_auto_download_updates)
+        help_menu.addAction(self._auto_dl_act)
         help_menu.addSeparator()
         help_menu.addAction("About VideoKing", self._show_about)
 
@@ -1123,6 +1138,7 @@ class MainWindow(QMainWindow):
         from .open_media_dialog import OpenMediaDialog
 
         dlg = OpenMediaDialog(initial_tab=initial_tab, parent=self)
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_sources:
             start_idx = len(self._playlist)
             for src in dlg.selected_sources:
@@ -1706,6 +1722,7 @@ class MainWindow(QMainWindow):
         log.setReadOnly(True)
         log.setPlainText("\n".join(self._log_lines) if self._log_lines else "No log messages recorded.")
         layout.addWidget(log)
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
         dlg.exec()
 
     def show_preferences_dialog(self) -> None:
@@ -1733,6 +1750,7 @@ class MainWindow(QMainWindow):
         layout.addRow("OpenSubtitles API Key:", api_edit)
         layout.addRow("Subtitle Font Size:", sub_size)
         layout.addRow(save_btn)
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
         dlg.exec()
 
     def _set_rotation(self, rotate_type: Optional[str], label: str) -> None:
@@ -1795,6 +1813,7 @@ class MainWindow(QMainWindow):
         layout.addRow("Bottom Position Margin:", margin_spin)
         layout.addRow("Font Color:", color_combo)
         layout.addRow(apply_btn)
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
         dlg.exec()
 
     def _adjust_audio_delay(self, delta_ms: int) -> None:
@@ -1878,6 +1897,7 @@ class MainWindow(QMainWindow):
             video_path = None
         dlg = SubtitleDialog(video_path=video_path, parent=self)
         dlg.subtitle_downloaded.connect(self._load_subtitle_file)
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
         dlg.exec()
 
     def cycle_subtitle_or_download(self) -> None:
@@ -1960,22 +1980,68 @@ class MainWindow(QMainWindow):
         self.show_osd(msg)
         self.statusBar().showMessage(msg, 2500)
 
+    def _maybe_show_welcome(self) -> None:
+        cfg = load_config()
+        last_seen = str(cfg.get("last_seen_version", "")).strip()
+        if not last_seen:
+            dlg = WelcomeDialog(is_first_run=True, parent=self)
+            dlg.setWindowModality(Qt.WindowModality.WindowModal)
+            dlg.exec()
+            self._auto_dl_act.setChecked(get_auto_download_updates())
+            return
+        if last_seen != __version__ and "alpha" not in __version__.lower():
+            notes = ""
+            mgr = get_update_manager()
+            if mgr.info and mgr.info.latest_version == __version__:
+                notes = mgr.info.release_notes
+            dlg = WelcomeDialog(
+                is_first_run=False,
+                previous_version=last_seen,
+                release_notes=notes,
+                parent=self,
+            )
+            dlg.setWindowModality(Qt.WindowModality.WindowModal)
+            dlg.exec()
+            self._auto_dl_act.setChecked(get_auto_download_updates())
+
     def _background_update_check(self) -> None:
         mgr = get_update_manager()
+        try:
+            mgr.state_changed.disconnect(self._on_bg_update_state)
+        except Exception:
+            pass
         mgr.state_changed.connect(self._on_bg_update_state)
         mgr.check_for_updates()
 
     def _on_bg_update_state(self) -> None:
         mgr = get_update_manager()
         if mgr.state == "available" and mgr.info and mgr.info.download_url:
+            if get_auto_download_updates():
+                mgr.start_download(auto_launch=False)
+                self.statusBar().showMessage(
+                    f"Downloading VideoKing {mgr.info.latest_version} in background...",
+                    5000,
+                )
+            else:
+                self.statusBar().showMessage(
+                    f"VideoKing {mgr.info.latest_version} available — open Help → Check for Updates to install",
+                    10000,
+                )
+        elif mgr.state == "ready" and mgr.info:
+            ver = mgr.info.latest_version
+            self.view_menu.setTitle("&View ●")
+            self._restart_update_act.setText(f"● Restart to Update ({ver})")
+            self._restart_update_act.setVisible(True)
             self.statusBar().showMessage(
-                f"VideoKing {mgr.info.latest_version} available — open Help → Check for Updates to install",
+                f"VideoKing {ver} ready — open View → Restart to Update",
                 10000,
             )
 
     def check_for_updates(self) -> None:
         dlg = UpdateDialog(self)
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
         dlg.exec()
+        self._auto_dl_act.setChecked(get_auto_download_updates())
 
     def _show_about(self) -> None:
         QMessageBox.about(

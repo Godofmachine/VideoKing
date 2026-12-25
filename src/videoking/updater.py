@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,7 @@ import requests
 from PySide6.QtCore import QObject, Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -68,6 +70,44 @@ def save_update_source(source: str) -> None:
     save_config(cfg)
 
 
+def get_auto_download_updates() -> bool:
+    cfg = load_config()
+    return bool(cfg.get("auto_download_updates", False))
+
+
+def set_auto_download_updates(enabled: bool) -> None:
+    cfg = load_config()
+    cfg["auto_download_updates"] = bool(enabled)
+    save_config(cfg)
+
+
+def select_asset_for_platform(assets: list[dict], platform: Optional[str] = None) -> str:
+    """Pick the release asset matching the current OS (Windows, Linux, or macOS)."""
+    plat = (platform or sys.platform).lower()
+    if plat == "win32":
+        for asset in assets:
+            name = str(asset.get("name", "")).lower()
+            if name.endswith(".exe"):
+                url = str(asset.get("browser_download_url", ""))
+                if "setup" in name:
+                    return url
+                if url:
+                    return url
+    elif plat.startswith("linux"):
+        for asset in assets:
+            name = str(asset.get("name", "")).lower()
+            if "linux" in name and (name.endswith(".tar.gz") or name.endswith(".appimage") or name.endswith(".deb")):
+                return str(asset.get("browser_download_url", ""))
+    elif plat == "darwin":
+        for asset in assets:
+            name = str(asset.get("name", "")).lower()
+            if ("macos" in name or "darwin" in name or "mac" in name) and (
+                name.endswith(".tar.gz") or name.endswith(".dmg") or name.endswith(".pkg")
+            ):
+                return str(asset.get("browser_download_url", ""))
+    return ""
+
+
 def check_for_updates(
     source: Optional[str] = None,
     current_version: str = __version__,
@@ -104,13 +144,7 @@ def check_for_updates(
         latest = str(data.get("tag_name") or data.get("name") or current_version).lstrip("vV")
         notes = str(data.get("body") or "")
         page_url = str(data.get("html_url") or f"https://github.com/{src}/releases")
-        dl_url = ""
-        for asset in data.get("assets", []):
-            name = str(asset.get("name", "")).lower()
-            if name.endswith(".exe"):
-                dl_url = str(asset.get("browser_download_url", ""))
-                if "setup" in name:
-                    break
+        dl_url = select_asset_for_platform(data.get("assets", []))
 
     return UpdateInfo(
         current_version=current_version,
@@ -150,7 +184,9 @@ class _DownloadWorker(QThread):
 
     def run(self) -> None:
         try:
-            dest = Path(tempfile.gettempdir()) / f"VideoKingSetup_{self.version}.exe"
+            url_name = self.url.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+            ext = ".exe" if url_name.lower().endswith(".exe") else (".tar.gz" if url_name.lower().endswith(".tar.gz") else "")
+            dest = Path(tempfile.gettempdir()) / f"VideoKingUpdate_{self.version}{ext}"
             with requests.get(self.url, stream=True, timeout=30) as resp:
                 resp.raise_for_status()
                 total = int(resp.headers.get("Content-Length", 0) or 0)
@@ -182,6 +218,7 @@ class UpdateManager(QObject):
         self.progress: int = 0
         self.status_text: str = "Ready to check for updates."
         self.installer_path: Optional[str] = None
+        self._auto_launch: bool = True
         self._check_worker: Optional[_CheckWorker] = None
         self._dl_worker: Optional[_DownloadWorker] = None
 
@@ -222,15 +259,19 @@ class UpdateManager(QObject):
         self.status_text = f"Update check failed: {err}"
         self.state_changed.emit()
 
-    def start_download(self) -> None:
+    def start_download(self, auto_launch: bool = True) -> None:
         if self.state == "downloading":
+            if auto_launch:
+                self._auto_launch = True
             return
         if self.state == "ready" and self.installer_path and Path(self.installer_path).is_file():
-            self.launch_installer_and_quit()
+            if auto_launch:
+                self.launch_installer_and_quit()
             return
         if not self.info or not self.info.download_url:
             return
 
+        self._auto_launch = auto_launch
         self.state = "downloading"
         self.progress = 0
         self.status_text = f"Downloading VideoKing {self.info.latest_version} in background..."
@@ -251,10 +292,11 @@ class UpdateManager(QObject):
         self.installer_path = installer_path
         self.progress = 100
         self.state = "ready"
-        self.status_text = "Download complete. Launching installer and restarting VideoKing..."
+        self.status_text = "Update downloaded and ready to install."
         self.progress_changed.emit(100)
         self.state_changed.emit()
-        self.launch_installer_and_quit()
+        if self._auto_launch:
+            self.launch_installer_and_quit()
 
     def _on_dl_failed(self, err: str) -> None:
         self.state = "error"
@@ -329,12 +371,17 @@ class UpdateDialog(QDialog):
         self.progress_bar.hide()
         layout.addWidget(self.progress_bar)
 
+        self.auto_dl_check = QCheckBox("Automatically download updates in the background")
+        self.auto_dl_check.setChecked(get_auto_download_updates())
+        self.auto_dl_check.toggled.connect(set_auto_download_updates)
+        layout.addWidget(self.auto_dl_check)
+
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
-        self.install_btn = QPushButton("Download && Install Update")
+        self.install_btn = QPushButton("Download Update")
         self.install_btn.setObjectName("primaryBtn")
         self.install_btn.setEnabled(False)
-        self.install_btn.clicked.connect(self.manager.start_download)
+        self.install_btn.clicked.connect(lambda: self.manager.start_download(auto_launch=False))
         close_btn = QPushButton("Close")
         close_btn.clicked.connect(self.close)
         btn_row.addWidget(self.install_btn)
@@ -378,16 +425,97 @@ class UpdateDialog(QDialog):
         elif m.state == "ready":
             self.recheck_btn.setEnabled(False)
             self.install_btn.setEnabled(True)
-            self.install_btn.setText("Install Update Now")
+            self.install_btn.setText("Restart to Update")
             self.progress_bar.setValue(100)
             self.progress_bar.show()
         elif m.state == "available":
             self.recheck_btn.setEnabled(True)
-            self.install_btn.setText("Download && Install Update")
+            self.install_btn.setText("Download Update")
             self.install_btn.setEnabled(bool(m.info and m.info.download_url))
             self.progress_bar.hide()
         else:
             self.recheck_btn.setEnabled(True)
-            self.install_btn.setText("Download && Install Update")
+            self.install_btn.setText("Download Update")
             self.install_btn.setEnabled(bool(m.info and m.info.has_update and m.info.download_url))
             self.progress_bar.hide()
+
+
+class WelcomeDialog(QDialog):
+    """First-run onboarding & post-update changelog dialog."""
+
+    def __init__(
+        self,
+        is_first_run: bool,
+        previous_version: str = "",
+        release_notes: str = "",
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(
+            "Welcome to VideoKing" if is_first_run else f"Welcome to VideoKing {__version__}"
+        )
+        self.setMinimumSize(480, 340)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        title = QLabel(
+            f"Welcome to VideoKing {__version__}"
+            if is_first_run
+            else f"Updated to VideoKing {__version__}"
+        )
+        title.setStyleSheet("font-size: 16px; font-weight: 700; color: #f59e0b;")
+        layout.addWidget(title)
+
+        sub = QLabel(
+            "A fast, modern desktop media player powered by LibVLC:"
+            if is_first_run
+            else f"What's new since {previous_version or 'the previous version'}:"
+        )
+        sub.setStyleSheet("color: #c8c8d4; font-size: 12px;")
+        layout.addWidget(sub)
+
+        body = QTextEdit()
+        body.setReadOnly(True)
+        if is_first_run:
+            body.setPlainText(
+                "• Always-on-top Picture-in-Picture with Subtitles (press P)\n"
+                "• Drag any edge or corner of PiP to resize smoothly\n"
+                "• Async Subtitle Downloader (press S) — never freezes playback\n"
+                "• AI Subtitle Auto-Sync (press Shift+G)\n"
+                "• Online Streams & Live Sports (press Ctrl+K)\n"
+                "• Full VLC shortcuts: Space, F, Z (zoom), Shift/Alt/Ctrl + Left/Right"
+            )
+        else:
+            body.setPlainText(
+                release_notes.strip()
+                or f"VideoKing {__version__} is installed and ready.\n\n"
+                "Check Help → Check for Updates for release details."
+            )
+        layout.addWidget(body, 1)
+
+        self.auto_dl_check = QCheckBox("Automatically download updates in the background")
+        self.auto_dl_check.setChecked(get_auto_download_updates())
+        layout.addWidget(self.auto_dl_check)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        ok_btn = QPushButton("Get Started" if is_first_run else "Continue")
+        ok_btn.setObjectName("primaryBtn")
+        ok_btn.clicked.connect(self.accept)
+        btn_row.addWidget(ok_btn)
+        layout.addLayout(btn_row)
+
+    def accept(self) -> None:
+        set_auto_download_updates(self.auto_dl_check.isChecked())
+        cfg = load_config()
+        cfg["last_seen_version"] = __version__
+        save_config(cfg)
+        super().accept()
+
+    def reject(self) -> None:
+        set_auto_download_updates(self.auto_dl_check.isChecked())
+        cfg = load_config()
+        cfg["last_seen_version"] = __version__
+        save_config(cfg)
+        super().reject()

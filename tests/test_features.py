@@ -492,6 +492,49 @@ class FeatureTests(unittest.TestCase):
             finally:
                 win2.close()
 
+    def test_os_asset_selection_welcome_and_view_update_badge(self) -> None:
+        from videoking.updater import (
+            UpdateInfo,
+            WelcomeDialog,
+            get_auto_download_updates,
+            get_update_manager,
+            select_asset_for_platform,
+        )
+
+        assets = [
+            {"name": "VideoKingSetup.exe", "browser_download_url": "https://ex/win.exe"},
+            {"name": "VideoKing-linux-x86_64.tar.gz", "browser_download_url": "https://ex/linux.tar.gz"},
+            {"name": "VideoKing-macos.tar.gz", "browser_download_url": "https://ex/mac.tar.gz"},
+        ]
+        self.assertEqual(select_asset_for_platform(assets, "win32"), "https://ex/win.exe")
+        self.assertEqual(select_asset_for_platform(assets, "linux"), "https://ex/linux.tar.gz")
+        self.assertEqual(select_asset_for_platform(assets, "darwin"), "https://ex/mac.tar.gz")
+
+        tmp_cfg_dir = self.tmp_path / "cfg_welcome"
+        tmp_cfg_file = tmp_cfg_dir / "config.json"
+        with (
+            patch.object(sub_svc, "CONFIG_DIR", tmp_cfg_dir),
+            patch.object(sub_svc, "CONFIG_FILE", tmp_cfg_file),
+        ):
+            dlg = WelcomeDialog(is_first_run=True)
+            dlg.auto_dl_check.setChecked(True)
+            dlg.accept()
+            self.assertTrue(get_auto_download_updates())
+
+            win = MainWindow()
+            try:
+                mgr = get_update_manager()
+                mgr.info = UpdateInfo("0.1.0", "0.2.0", True, "https://ex/win.exe", "New!", "")
+                mgr.state = "ready"
+                win._on_bg_update_state()
+                self.assertIn("●", win.view_menu.title())
+                self.assertTrue(win._restart_update_act.isVisible())
+                self.assertIn("0.2.0", win._restart_update_act.text())
+                mgr.state = "idle"
+                mgr.info = None
+            finally:
+                win.close()
+
 
 if __name__ == "__main__":
     unittest.main()
