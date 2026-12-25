@@ -5,7 +5,7 @@ image:
   - Ubuntu2204
   - macOS-Sonoma
 
-skip_non_tags: false
+skip_non_tags: true
 
 for:
   - matrix:
@@ -15,9 +15,9 @@ for:
       - ps: |
           $py = "C:\Python313-x64\python.exe"
           if (-not (Test-Path $py)) { $py = "python" }
+          $env:Path = "C:\Python313-x64;C:\Python313-x64\Scripts;$env:USERPROFILE\.local\bin;$env:Path"
           & $py -m pip install -q uv
-          $env:Path = "C:\Python313-x64\Scripts;$env:USERPROFILE\.local\bin;$env:Path"
-          uv sync
+          uv sync --python $py
           uv run python scripts/setup_libvlc.py
           New-Item -ItemType Directory -Force -Path "vendor/models" | Out-Null
           if (-not (Test-Path "vendor/models/silero_vad.onnx")) {
@@ -75,7 +75,9 @@ for:
     install:
       - sh: |
           set -e
-          brew install --cask vlc || true
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          brew install --cask --no-quarantine vlc || true
           curl -LsSf https://astral.sh/uv/install.sh | sh
           export PATH="$HOME/.local/bin:$PATH"
           uv python install 3.13
