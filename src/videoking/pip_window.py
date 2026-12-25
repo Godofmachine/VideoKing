@@ -50,6 +50,7 @@ class VideoSurface(QFrame):
         super().__init__(parent)
         self.setStyleSheet("background-color: #000000;")
         self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
 
     def mouseDoubleClickEvent(self, event) -> None:
         self.double_clicked.emit()
@@ -679,8 +680,8 @@ class PiPWindow(QWidget):
                     self._last_hover_tick = 0
                     return
             self._last_hover_tick += 1
-            # 25 ticks * 120ms = 3.0s idle after cursor leaves before hiding overlay
-            if self._last_hover_tick >= 25 and self.overlay.isVisible():
+            # 8 ticks * 120ms = ~1.0s idle after cursor leaves before hiding overlay
+            if self._last_hover_tick >= 8 and self.overlay.isVisible():
                 self.overlay.hide()
 
     def changeEvent(self, event) -> None:

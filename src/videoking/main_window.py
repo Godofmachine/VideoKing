@@ -2056,7 +2056,7 @@ class MainWindow(QMainWindow):
                 self.fs_overlay.raise_()
         else:
             self._fs_idle_ticks += 1
-            if self._fs_idle_ticks >= 14 and self.fs_overlay.isVisible():
+            if self._fs_idle_ticks >= 8 and self.fs_overlay.isVisible():
                 self.fs_overlay.hide()
 
     def toggle_fullscreen(self) -> None:
