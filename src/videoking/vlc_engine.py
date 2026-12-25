@@ -96,6 +96,9 @@ class VLCEngine:
     def load_media(self, source: str, auto_play: bool = True, sout_option: Optional[str] = None) -> None:
         """Load a local file path or network URL."""
         self._current_source = source
+        is_disc = source.strip().lower().startswith(("dvd://", "bluray://"))
+        self.player.video_set_mouse_input(is_disc)
+        self.player.video_set_key_input(is_disc)
         media = self.instance.media_new(source)
         if self._rotate_type:
             media.add_option(":video-filter=transform")
