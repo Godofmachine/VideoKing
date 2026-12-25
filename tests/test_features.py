@@ -421,7 +421,12 @@ class FeatureTests(unittest.TestCase):
                 }
             ],
         }
-        with patch("videoking.updater.requests.get", return_value=fake_resp):
+        with (
+            patch("floating_vlc.updater.requests.get", return_value=fake_resp)
+            if False
+            else patch("videoking.updater.requests.get", return_value=fake_resp),
+            patch("videoking.updater.sys.platform", "win32"),
+        ):
             info = check_for_updates("Godofmachine/VideoKing", current_version="0.1.0")
         self.assertTrue(info.has_update)
         self.assertEqual(info.latest_version, "0.2.0")

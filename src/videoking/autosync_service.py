@@ -124,6 +124,29 @@ def extract_pcm_window(
                 with wave.open(str(wav_out), "rb") as wf:
                     return wf.readframes(wf.getnframes())
 
+    # Fallback: direct WAV reader when input is already a .wav file
+    if str(video_path).lower().endswith(".wav") and Path(video_path).is_file():
+        with wave.open(video_path, "rb") as wf:
+            sr = wf.getframerate()
+            ch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            start_frame = max(0, int(start_sec * sr))
+            num_frames = max(0, int(duration_sec * sr))
+            wf.setpos(min(start_frame, wf.getnframes()))
+            raw = wf.readframes(num_frames)
+            if sw == 2 and sr == 16000 and ch == 1:
+                return raw
+            if sw == 2 and len(raw) > 0:
+                arr = np.frombuffer(raw, dtype=np.int16)
+                if ch > 1:
+                    arr = arr.reshape(-1, ch).mean(axis=1).astype(np.int16)
+                if sr != 16000 and len(arr) > 1:
+                    new_len = max(1, int(len(arr) * 16000 / sr))
+                    x_old = np.linspace(0.0, 1.0, len(arr))
+                    x_new = np.linspace(0.0, 1.0, new_len)
+                    arr = np.interp(x_new, x_old, arr.astype(np.float32)).astype(np.int16)
+                return arr.tobytes()
+
     raise RuntimeError("Could not extract audio window (ensure ffmpeg or a local media file is available).")
 
 
