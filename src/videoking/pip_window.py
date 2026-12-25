@@ -45,6 +45,7 @@ class VideoSurface(QFrame):
     """Dedicated black QFrame whose native HWND hosts LibVLC video + subtitles."""
 
     double_clicked = Signal()
+    wheel_scrolled = Signal(int)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -64,6 +65,18 @@ class VideoSurface(QFrame):
 
     def mouseReleaseEvent(self, event) -> None:
         event.ignore()
+
+    def wheelEvent(self, event) -> None:
+        delta = event.angleDelta().y()
+        if delta == 0:
+            delta = event.pixelDelta().y()
+        if delta != 0:
+            if getattr(event, "inverted", lambda: False)():
+                delta = -delta
+            self.wheel_scrolled.emit(int(delta))
+            event.accept()
+            return
+        super().wheelEvent(event)
 
 
 class VideoOSD(QWidget):

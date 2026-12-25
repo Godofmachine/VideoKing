@@ -302,6 +302,12 @@ class FeatureTests(unittest.TestCase):
             # Volume ramp (up to 125% extra volume) & Mute & OSD
             win._on_volume_changed(120)
             self.assertEqual(win.engine.get_volume(), 120)
+            win._on_video_wheel(-60)
+            self.assertEqual(win.engine.get_volume(), 115)
+            win._on_invert_wheel_toggled(True)
+            win._on_video_wheel(-60)
+            self.assertEqual(win.engine.get_volume(), 120)
+            win._on_invert_wheel_toggled(False)
             win.toggle_mute()
             win.toggle_mute()
             win.cycle_aspect_ratio()

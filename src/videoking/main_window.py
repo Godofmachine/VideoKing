@@ -417,6 +417,9 @@ class MainWindow(QMainWindow):
         self.engine = VLCEngine()
         self.video_surface = VideoSurface()
         self.video_surface.double_clicked.connect(self.toggle_fullscreen)
+        self.video_surface.wheel_scrolled.connect(self._on_video_wheel)
+        self._wheel_accum = 0
+        self._invert_wheel_volume = False
 
         self.pip_window = PiPWindow()
         self.osd = VideoOSD()
@@ -1038,6 +1041,10 @@ class MainWindow(QMainWindow):
         self.audio_menu.addAction("Increase Volume", lambda: self._adjust_volume(5))
         self.audio_menu.addAction("Decrease Volume", lambda: self._adjust_volume(-5))
         self.audio_menu.addAction("Mute (M)", self.toggle_mute)
+        self._invert_wheel_act = QAction("Invert Scroll Volume", self, checkable=True)
+        self._invert_wheel_act.setChecked(self._invert_wheel_volume)
+        self._invert_wheel_act.toggled.connect(self._on_invert_wheel_toggled)
+        self.audio_menu.addAction(self._invert_wheel_act)
 
     def _populate_recent_menu(self) -> None:
         self.recent_menu.clear()
@@ -1303,6 +1310,7 @@ class MainWindow(QMainWindow):
             "show_remaining_time": self._show_remaining_time,
             "repeat_mode": self._repeat_mode,
             "shuffle": self._shuffle,
+            "invert_wheel_volume": self._invert_wheel_volume,
             "playback_rate": float(self.speed_combo.currentData() or 1.0),
             "window_width": self.width(),
             "window_height": self.height(),
@@ -1332,6 +1340,8 @@ class MainWindow(QMainWindow):
                 self._repeat_mode = s["repeat_mode"]
             if "shuffle" in s:
                 self._shuffle = bool(s["shuffle"])
+            if "invert_wheel_volume" in s:
+                self._invert_wheel_volume = bool(s["invert_wheel_volume"])
             if "playback_rate" in s:
                 target_rate = float(s["playback_rate"])
                 for i in range(self.speed_combo.count()):
@@ -1434,6 +1444,23 @@ class MainWindow(QMainWindow):
     def _on_volume_changed(self, value: int) -> None:
         self.engine.set_volume(value)
         self.show_osd(f"Volume: {value}%")
+
+    def _on_invert_wheel_toggled(self, enabled: bool) -> None:
+        self._invert_wheel_volume = enabled
+        self._save_settings()
+
+    def _on_video_wheel(self, delta: int) -> None:
+        if self._invert_wheel_volume:
+            delta = -delta
+        self._wheel_accum += delta
+        step_threshold = 60
+        while abs(self._wheel_accum) >= step_threshold:
+            if self._wheel_accum > 0:
+                self._adjust_volume(5)
+                self._wheel_accum -= step_threshold
+            else:
+                self._adjust_volume(-5)
+                self._wheel_accum += step_threshold
 
     def _adjust_volume(self, delta: int) -> None:
         new_vol = max(0, min(200, self.engine.get_volume() + delta))
