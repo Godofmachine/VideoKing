@@ -1,0 +1,109 @@
+version: 0.1.0.{build}
+
+image:
+  - Visual Studio 2022
+  - Ubuntu2204
+  - macOS-Sonoma
+
+skip_non_tags: false
+
+for:
+  - matrix:
+      only:
+        - image: Visual Studio 2022
+    install:
+      - ps: |
+          irm https://astral.sh/uv/install.ps1 | iex
+          $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+          uv python install 3.13
+          uv sync
+          uv run python scripts/setup_libvlc.py
+          New-Item -ItemType Directory -Force -Path "vendor/models" | Out-Null
+          if (-not (Test-Path "vendor/models/silero_vad.onnx")) {
+            Invoke-WebRequest -Uri "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx" -OutFile "vendor/models/silero_vad.onnx"
+          }
+          if ($env:APPVEYOR_REPO_TAG -eq "true" -and $env:APPVEYOR_REPO_TAG_NAME -match '^v?(\d+\.\d+\.\d+)$') {
+            $ver = $Matches[1]
+            (Get-Content "src/videoking/__init__.py") -replace '__version__\s*=\s*"[^"]+"', "__version__ = `"$ver`"" | Set-Content "src/videoking/__init__.py"
+            (Get-Content "scripts/VideoKing.iss") -replace 'AppVersion=.*', "AppVersion=$ver" | Set-Content "scripts/VideoKing.iss"
+          }
+    build_script:
+      - ps: |
+          $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+          uv run python -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv run python scripts/build_exe.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+          uv run python scripts/build_installer.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    artifacts:
+      - path: dist\VideoKingSetup.exe
+        name: VideoKingSetup.exe
+
+  - matrix:
+      only:
+        - image: Ubuntu2204
+    install:
+      - sh: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq vlc libvlc-dev libxcb-cursor0 libxkbcommon-x11-0
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          export PATH="$HOME/.local/bin:$PATH"
+          uv python install 3.13
+          uv sync
+          mkdir -p vendor/models
+          curl -L -s -o vendor/models/silero_vad.onnx https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx
+    build_script:
+      - sh: |
+          set -e
+          export PATH="$HOME/.local/bin:$PATH"
+          QT_QPA_PLATFORM=offscreen uv run python -m unittest discover -s tests -v
+          uv run python scripts/build_exe.py
+          tar -czf dist/VideoKing-linux-x86_64.tar.gz -C dist VideoKing
+    artifacts:
+      - path: dist/VideoKing-linux-x86_64.tar.gz
+        name: VideoKing-linux-x86_64.tar.gz
+
+  - matrix:
+      only:
+        - image: macOS-Sonoma
+    install:
+      - sh: |
+          set -e
+          brew install --cask vlc || true
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          export PATH="$HOME/.local/bin:$PATH"
+          uv python install 3.13
+          uv sync
+          mkdir -p vendor/models
+          curl -L -s -o vendor/models/silero_vad.onnx https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx
+    build_script:
+      - sh: |
+          set -e
+          export PATH="$HOME/.local/bin:$PATH"
+          export DYLD_LIBRARY_PATH="/Applications/VLC.app/Contents/MacOS/lib:${DYLD_LIBRARY_PATH:-}"
+          QT_QPA_PLATFORM=offscreen uv run python -m unittest discover -s tests -v
+          uv run python scripts/build_exe.py
+          if [ -d "dist/VideoKing.app" ]; then
+            tar -czf dist/VideoKing-macos.tar.gz -C dist VideoKing.app
+          else
+            tar -czf dist/VideoKing-macos.tar.gz -C dist VideoKing
+          fi
+    artifacts:
+      - path: dist/VideoKing-macos.tar.gz
+        name: VideoKing-macos.tar.gz
+
+deploy:
+  - provider: GitHub
+    tag: $(APPVEYOR_REPO_TAG_NAME)
+    release: VideoKing $(APPVEYOR_REPO_TAG_NAME)
+    auth_token: $(GH_TOKEN)
+    draft: false
+    prerelease: false
+    force_update: true
+    on:
+      APPVEYOR_REPO_TAG: true
