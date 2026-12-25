@@ -6,8 +6,8 @@ import ctypes
 import sys
 from typing import Optional
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QMouseEvent
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QCursor, QMouseEvent, QPainterPath, QRegion
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -602,10 +602,11 @@ class PiPWindow(QWidget):
         self.resize(480, 270)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setStyleSheet("background-color: #0b0b0e; border: 1px solid #30303b;")
+        self.setStyleSheet("background-color: #0b0b0e; border: 1px solid rgba(255, 255, 255, 24);")
 
         self.layout_box = QVBoxLayout(self)
-        self.layout_box.setContentsMargins(5, 5, 5, 5)
+        self.layout_box.setContentsMargins(2, 2, 2, 2)
+        self._dwm_rounded = False
 
         self.overlay = PiPOverlay(self)
         self.overlay.expand_clicked.connect(self.exited.emit)
@@ -629,8 +630,27 @@ class PiPWindow(QWidget):
         self.layout_box.addWidget(surface)
         surface.show()
 
+    def _apply_rounded_corners(self) -> None:
+        if sys.platform == "win32":
+            try:
+                dwmapi = ctypes.windll.dwmapi
+                hwnd = int(self.winId())
+                pref = ctypes.c_int(2)  # DWMWCP_ROUND
+                hr = dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
+                border = ctypes.c_uint32(0x002B2524)  # subtle #24252b hairline
+                dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(border), ctypes.sizeof(border))
+                if hr == 0:
+                    self._dwm_rounded = True
+                    return
+            except Exception:
+                pass
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()), 10.0, 10.0)
+        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+
     def show_pip(self) -> None:
         self.show()
+        self._apply_rounded_corners()
         self.raise_()
         self.activateWindow()
         self.setFocus()
@@ -699,6 +719,8 @@ class PiPWindow(QWidget):
 
     def resizeEvent(self, event) -> None:
         self._reposition_overlay()
+        if not self._dwm_rounded and self.isVisible():
+            self._apply_rounded_corners()
         super().resizeEvent(event)
 
     def closeEvent(self, event) -> None:
