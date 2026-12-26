@@ -18,12 +18,29 @@ def _find_libvlc_dir() -> Path:
 LIBVLC_DIR = _find_libvlc_dir()
 
 
+def _find_bundled_libvlc_file() -> Optional[Path]:
+    """Return the bundled libvlc shared library path for the current OS, if present."""
+    if not LIBVLC_DIR.is_dir():
+        return None
+    if sys.platform == "win32":
+        candidates = ["libvlc.dll"]
+    elif sys.platform == "darwin":
+        candidates = ["libvlc.dylib", "libvlc.5.dylib"]
+    else:
+        candidates = ["libvlc.so", "libvlc.so.5"]
+    for name in candidates:
+        p = LIBVLC_DIR / name
+        if p.exists():
+            return p
+    return None
+
+
 def _configure_libvlc_env() -> None:
-    """Point python-vlc to our bundled 64-bit libvlc.dll before importing vlc."""
-    if LIBVLC_DIR.is_dir() and (LIBVLC_DIR / "libvlc.dll").exists():
-        dll_path = str(LIBVLC_DIR / "libvlc.dll")
+    """Point python-vlc to our bundled LibVLC runtime before importing vlc."""
+    lib_file = _find_bundled_libvlc_file()
+    if lib_file is not None:
         plugins_path = str(LIBVLC_DIR / "plugins")
-        os.environ.setdefault("PYTHON_VLC_LIB_PATH", dll_path)
+        os.environ.setdefault("PYTHON_VLC_LIB_PATH", str(lib_file))
         os.environ.setdefault("VLC_PLUGIN_PATH", plugins_path)
         # Required on Python 3.8+ on Windows so dependent DLLs (libvlccore.dll) resolve
         if hasattr(os, "add_dll_directory"):

@@ -56,6 +56,13 @@ for:
           export PATH="$HOME/.local/bin:$PATH"
           uv python install 3.13
           uv sync
+          mkdir -p vendor/libvlc
+          LIBVLC_SO=$(find /usr/lib -name 'libvlc.so.5*' -print -quit)
+          LIB_DIR=$(dirname "$LIBVLC_SO")
+          cp -a "$LIB_DIR"/libvlc.so* vendor/libvlc/
+          cp -a "$LIB_DIR"/libvlccore.so* vendor/libvlc/
+          PLUGINS_DIR=$(find /usr/lib -type d -path '*/vlc/plugins' -print -quit)
+          cp -rL "$PLUGINS_DIR" vendor/libvlc/plugins
           mkdir -p vendor/models
           curl -L -s -o vendor/models/silero_vad.onnx https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx
     build_script:
@@ -78,6 +85,11 @@ for:
           export HOMEBREW_NO_AUTO_UPDATE=1
           export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
           brew install --cask --no-quarantine vlc || true
+          mkdir -p vendor/libvlc
+          if [ -d "/Applications/VLC.app/Contents/MacOS/lib" ]; then
+            cp -a /Applications/VLC.app/Contents/MacOS/lib/libvlc*.dylib vendor/libvlc/
+            cp -a /Applications/VLC.app/Contents/MacOS/plugins vendor/libvlc/plugins
+          fi
           curl -LsSf https://astral.sh/uv/install.sh | sh
           export PATH="$HOME/.local/bin:$PATH"
           uv python install 3.13

@@ -50,10 +50,10 @@ def main() -> int:
         "PySide6.QtQml",
         "--exclude-module",
         "PySide6.Qt3DCore",
-        # Bundle certifi CA bundle, Silero VAD ONNX model, and (on Windows) 64-bit LibVLC DLLs
+        # Bundle certifi CA bundle, Silero VAD ONNX model, and LibVLC runtime (when staged in vendor/libvlc)
         "--collect-data",
         "certifi",
-        *(["--add-data", f"{LIBVLC}{sep}vendor/libvlc"] if is_win and LIBVLC.is_dir() else []),
+        *(["--add-data", f"{LIBVLC}{sep}vendor/libvlc"] if LIBVLC.is_dir() else []),
         *(["--add-data", f"{MODELS}{sep}vendor/models"] if MODELS.is_dir() else []),
         str(ENTRY),
     ]
