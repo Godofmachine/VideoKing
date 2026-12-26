@@ -201,8 +201,14 @@ class PiPOverlay(QWidget):
                 color: #ffb27a;
             }
             QLabel {
+                background: transparent;
+                border: none;
                 color: #d0d0da;
                 font-size: 11px;
+            }
+            QSlider {
+                background: transparent;
+                border: none;
             }
             QSlider::groove:horizontal {
                 height: 4px;
@@ -601,6 +607,7 @@ class PiPWindow(QWidget):
     """Frameless, always-on-top floating PiP window with drag, resize, and hover controls."""
 
     exited = Signal()
+    closed_silently = Signal()
     EDGE_MARGIN = 12
 
     def __init__(self) -> None:
@@ -610,20 +617,22 @@ class PiPWindow(QWidget):
             | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint,
         )
+        self.setObjectName("pipWindow")
         self.setWindowTitle("VideoKing — PiP")
         self.setMinimumSize(300, 170)
         self.resize(480, 270)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setStyleSheet("background-color: #0b0b0e; border: 1px solid rgba(255, 255, 255, 24);")
+        self.setStyleSheet("QWidget#pipWindow { background-color: #0b0b0e; border: none; }")
 
         self.layout_box = QVBoxLayout(self)
-        self.layout_box.setContentsMargins(2, 2, 2, 2)
+        self.layout_box.setContentsMargins(0, 0, 0, 0)
         self._dwm_rounded = False
+        self._surface: Optional[VideoSurface] = None
 
         self.overlay = PiPOverlay(self)
         self.overlay.expand_clicked.connect(self.exited.emit)
-        self.overlay.close_clicked.connect(self.exited.emit)
+        self.overlay.close_clicked.connect(self.closed_silently.emit)
 
         self._drag_pos: Optional[QPoint] = None
         self._pressed_global_pos: Optional[QPoint] = None
@@ -640,6 +649,7 @@ class PiPWindow(QWidget):
         self._hover_timer.timeout.connect(self._check_hover)
 
     def attach_surface(self, surface: VideoSurface) -> None:
+        self._surface = surface
         self.layout_box.addWidget(surface)
         surface.show()
 
@@ -652,6 +662,9 @@ class PiPWindow(QWidget):
                 hr = dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
                 border = ctypes.c_uint32(0x002B2524)  # subtle #24252b hairline
                 dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(border), ctypes.sizeof(border))
+                if self._surface is not None:
+                    shwnd = int(self._surface.winId())
+                    dwmapi.DwmSetWindowAttribute(shwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
                 if hr == 0:
                     self._dwm_rounded = True
                     return
@@ -659,7 +672,10 @@ class PiPWindow(QWidget):
                 pass
         path = QPainterPath()
         path.addRoundedRect(QRectF(self.rect()), 10.0, 10.0)
-        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+        region = QRegion(path.toFillPolygon().toPolygon())
+        self.setMask(region)
+        if self._surface is not None:
+            self._surface.setMask(region)
 
     def show_pip(self) -> None:
         self.show()
@@ -695,27 +711,31 @@ class PiPWindow(QWidget):
         cursor = QCursor.pos()
         moved = cursor != self._last_cursor_pos
         self._last_cursor_pos = cursor
-        inside = self.geometry().contains(cursor) or self.overlay.geometry().contains(cursor)
-        if inside or self.overlay.is_seeking:
+        inside_pip = self.geometry().contains(cursor) or self.overlay.geometry().contains(cursor)
+        on_controls = self.overlay.isVisible() and self.overlay.geometry().contains(cursor)
+        if moved or self.overlay.is_seeking:
             self._last_hover_tick = 0
             if moved:
                 self._dismissed_by_tap = False
-            if not self.overlay.isVisible() and not self._dismissed_by_tap and moved:
+            if inside_pip and not self.overlay.isVisible() and not self._dismissed_by_tap and moved:
                 self._reposition_overlay()
                 self.overlay.show()
                 self.overlay.raise_()
         else:
-            self._dismissed_by_tap = False
-            if self.overlay.isVisible() and sys.platform == "win32":
-                user32 = ctypes.windll.user32
-                if (user32.GetAsyncKeyState(0x01) & 0x8000) or (user32.GetAsyncKeyState(0x02) & 0x8000):
+            if not inside_pip:
+                self._dismissed_by_tap = False
+                if self.overlay.isVisible() and sys.platform == "win32":
+                    user32 = ctypes.windll.user32
+                    if (user32.GetAsyncKeyState(0x01) & 0x8000) or (user32.GetAsyncKeyState(0x02) & 0x8000):
+                        self.overlay.hide()
+                        self._last_hover_tick = 0
+                        return
+            if self.overlay.isVisible():
+                self._last_hover_tick += 1
+                # 5s (42 ticks) when cursor is on the control panel, 1s (8 ticks) otherwise
+                limit = 42 if on_controls else 8
+                if self._last_hover_tick >= limit:
                     self.overlay.hide()
-                    self._last_hover_tick = 0
-                    return
-            self._last_hover_tick += 1
-            # 8 ticks * 120ms = ~1.0s idle after cursor leaves before hiding overlay
-            if self._last_hover_tick >= 8 and self.overlay.isVisible():
-                self.overlay.hide()
 
     def changeEvent(self, event) -> None:
         if event.type() == QEvent.Type.WindowDeactivate:
@@ -738,7 +758,7 @@ class PiPWindow(QWidget):
 
     def closeEvent(self, event) -> None:
         event.ignore()
-        self.exited.emit()
+        self.closed_silently.emit()
 
     # --- Drag & Corner/Edge Resize ---
 

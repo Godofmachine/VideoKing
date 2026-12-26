@@ -385,10 +385,10 @@ class FeatureTests(unittest.TestCase):
             # Advanced Controls expands controls_bar height cleanly
             win._adv_ctrl_act.setChecked(True)
             QApplication.processEvents()
-            self.assertGreater(win.controls_bar.maximumHeight(), 42)
+            self.assertGreater(win.controls_bar.maximumHeight(), 46)
             win._adv_ctrl_act.setChecked(False)
             QApplication.processEvents()
-            self.assertEqual(win.controls_bar.maximumHeight(), 42)
+            self.assertEqual(win.controls_bar.maximumHeight(), 46)
 
             # Always on top & Clear playlist
             win.set_always_on_top(True)

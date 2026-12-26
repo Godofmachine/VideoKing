@@ -35,22 +35,42 @@ Name: "{autodesktop}\VideoKing"; Filename: "{app}\VideoKing.exe"; IconFilename: 
 Filename: "{app}\VideoKing.exe"; Description: "{cm:LaunchProgram,VideoKing}"; Flags: nowait postinstall skipifsilent
 
 [Code]
-function IsAlreadyInstalled(): Boolean;
+function GetInstalledVersion(var Ver: String): Boolean;
 var
   Key: String;
 begin
   Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8E3C6B42-7A1E-4C2B-9D81-5F2B8A10E401}_is1';
-  Result := RegKeyExists(HKCU, Key) or RegKeyExists(HKLM, Key);
+  Result := RegQueryStringValue(HKCU, Key, 'DisplayVersion', Ver);
+  if not Result then
+    Result := RegQueryStringValue(HKLM, Key, 'DisplayVersion', Ver);
 end;
 
 procedure InitializeWizard();
+var
+  InstalledVer: String;
+  NewVer: String;
+  VNew, VOld: Int64;
 begin
-  if IsAlreadyInstalled() then
+  NewVer := '{#SetupSetting("AppVersion")}';
+  if GetInstalledVersion(InstalledVer) then
   begin
-    WizardForm.WelcomeLabel1.Caption := 'Update VideoKing';
-    WizardForm.WelcomeLabel2.Caption :=
-      'VideoKing is already installed on your computer.' + #13#10 + #13#10 +
-      'Setup will update your existing installation to VideoKing {#SetupSetting("AppVersion")} (keeping your settings and playlists), or you can pick a different folder on the next step.' + #13#10 + #13#10 +
-      'Click Next to continue, or Cancel to exit Setup.';
+    if StrToVersion(NewVer, VNew) and StrToVersion(InstalledVer, VOld) and (ComparePackedVersion(VNew, VOld) > 0) then
+    begin
+      WizardForm.WelcomeLabel1.Caption := 'Update VideoKing (' + InstalledVer + ' -> ' + NewVer + ')';
+      WizardForm.WelcomeLabel2.Caption :=
+        'VideoKing ' + InstalledVer + ' is already installed on your computer.' + #13#10 + #13#10 +
+        'Continuing will update your existing installation to the newer VideoKing ' + NewVer +
+        ' (your settings and playlists will be kept).' + #13#10 + #13#10 +
+        'Click Next to choose or confirm your folder, or Cancel to exit Setup.';
+    end
+    else
+    begin
+      WizardForm.WelcomeLabel1.Caption := 'VideoKing ' + InstalledVer + ' Is Already Installed';
+      WizardForm.WelcomeLabel2.Caption :=
+        'VideoKing ' + InstalledVer + ' is already installed on your computer (this installer is version ' + NewVer + ').' + #13#10 + #13#10 +
+        'Continuing will reinstall/overwrite VideoKing ' + NewVer +
+        ' in your existing folder (your settings and playlists will be kept).' + #13#10 + #13#10 +
+        'Click Next to continue, or Cancel to exit Setup.';
+    end;
   end;
 end;

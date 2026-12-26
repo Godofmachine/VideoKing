@@ -442,6 +442,7 @@ class MainWindow(QMainWindow):
         self._fs_hover_timer.timeout.connect(self._check_fullscreen_hover)
 
         self.pip_window.exited.connect(self.exit_pip)
+        self.pip_window.closed_silently.connect(self.close_pip_silently)
         self.pip_window.overlay.play_pause_clicked.connect(self.toggle_play)
         self.pip_window.overlay.seek_requested.connect(self.engine.seek_ms)
         self.pip_window.overlay.skip_requested.connect(self.engine.seek_relative_ms)
@@ -622,10 +623,10 @@ class MainWindow(QMainWindow):
         # Bottom Control Bar matching VLC's exact 52px physical height (42 logical px at 1.25 DPR)
         self.controls_bar = QWidget()
         self.controls_bar.setObjectName("vlcControlsBar")
-        self.controls_bar.setMaximumHeight(42)
+        self.controls_bar.setMaximumHeight(46)
         ctrl_layout = QVBoxLayout(self.controls_bar)
-        ctrl_layout.setContentsMargins(10, 1, 10, 1)
-        ctrl_layout.setSpacing(0)
+        ctrl_layout.setContentsMargins(10, 2, 10, 5)
+        ctrl_layout.setSpacing(1)
 
         # Optional VLC Advanced Controls row (toggled via View -> Advanced Controls)
         self.advanced_bar = QWidget()
@@ -680,7 +681,7 @@ class MainWindow(QMainWindow):
 
         # Row 2: Sleek Modern Transport Controls (Left) + Volume (Right)
         btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(6, 1, 0, 1)
+        btn_row.setContentsMargins(6, 1, 0, 2)
         btn_row.setSpacing(2)
 
         self._ic_play = icon_play()
@@ -691,8 +692,8 @@ class MainWindow(QMainWindow):
         self.play_btn = QPushButton()
         self.play_btn.setObjectName("playBtn")
         self.play_btn.setIcon(self._ic_play)
-        self.play_btn.setIconSize(QSize(13, 13))
-        self.play_btn.setFixedSize(24, 20)
+        self.play_btn.setIconSize(QSize(12, 12))
+        self.play_btn.setFixedSize(22, 19)
         self.play_btn.setToolTip("Play / Pause (Space)")
 
         self.prev_btn = QPushButton()
@@ -723,11 +724,11 @@ class MainWindow(QMainWindow):
             self.playlist_btn,
         ):
             b.setObjectName("iconBtn")
-            b.setIconSize(QSize(13, 13))
-            b.setFixedSize(22, 20)
+            b.setIconSize(QSize(12, 12))
+            b.setFixedSize(20, 18)
 
-        self.sub_dl_btn.setFixedSize(24, 20)
-        self.pip_btn.setFixedHeight(20)
+        self.sub_dl_btn.setFixedSize(22, 18)
+        self.pip_btn.setFixedHeight(18)
         self.prev_btn.setToolTip("Previous in Playlist")
         self.stop_btn.setToolTip("Stop")
         self.next_btn.setToolTip("Next in Playlist")
@@ -1753,7 +1754,7 @@ class MainWindow(QMainWindow):
 
     def _toggle_advanced_controls(self, on: bool) -> None:
         self.advanced_bar.setVisible(on)
-        self.controls_bar.setMaximumHeight(72 if on else 42)
+        self.controls_bar.setMaximumHeight(76 if on else 46)
 
     def _sync_chrome_visibility(self) -> None:
         if self.isFullScreen():
@@ -2166,6 +2167,7 @@ class MainWindow(QMainWindow):
         self._is_pip = False
         self.pip_window.hide_pip()
         self.pip_window.layout_box.removeWidget(self.video_surface)
+        self.video_surface.clearMask()
         self.video_container_layout.addWidget(self.video_surface)
         self.engine.bind_hwnd(int(self.video_surface.winId()))
         if self.engine.current_source is None:
@@ -2176,6 +2178,20 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
         self._sync_chrome_visibility()
+
+    def close_pip_silently(self) -> None:
+        """Close PiP and stop playback without bringing MainWindow over the user's current app."""
+        if not self._is_pip:
+            return
+        self._is_pip = False
+        self._save_current_position()
+        self.engine.stop()
+        self.pip_window.hide_pip()
+        self.pip_window.layout_box.removeWidget(self.video_surface)
+        self.video_surface.clearMask()
+        self.video_container_layout.addWidget(self.video_surface)
+        self.engine.bind_hwnd(int(self.video_surface.winId()))
+        self.video_stack.setCurrentIndex(0)
 
     def _reposition_fs_overlay(self) -> None:
         w = min(680, max(360, self.width() - 80))
