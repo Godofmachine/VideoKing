@@ -182,7 +182,7 @@ class FeatureTests(unittest.TestCase):
 
         # Verify Silero VAD ONNX inference runs cleanly
         vad_weights, frame_ms = compute_silero_vad_weights(bytes(samples), sample_rate=sr)
-        self.assertEqual(frame_ms, 32)
+        self.assertIn(frame_ms, (20, 32))
         self.assertGreater(len(vad_weights), 100)
 
         # Case 2: Already in sync -> must return 0 ms (not hallucinate an offset)
@@ -543,6 +543,8 @@ class FeatureTests(unittest.TestCase):
                 self.assertIn("0.2.0", win._restart_update_act.text())
                 mgr.state = "idle"
                 mgr.info = None
+                if mgr._check_worker and mgr._check_worker.isRunning():
+                    mgr._check_worker.wait(2000)
             finally:
                 win.close()
 

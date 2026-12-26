@@ -399,9 +399,9 @@ class _SpeedComboBox(QComboBox):
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
-        cx = self.width() - 9.0
-        cy = self.height() / 2.0 + 1.0
-        painter.drawPolyline([QPointF(cx - 3.5, cy - 2.0), QPointF(cx, cy + 1.8), QPointF(cx + 3.5, cy - 2.0)])
+        cx = self.width() - 7.5
+        cy = self.height() / 2.0 + 0.5
+        painter.drawPolyline([QPointF(cx - 3.0, cy - 1.5), QPointF(cx, cy + 1.5), QPointF(cx + 3.0, cy - 1.5)])
 
 
 class MainWindow(QMainWindow):
@@ -755,7 +755,7 @@ class MainWindow(QMainWindow):
         for rate in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0):
             self.speed_combo.addItem(f"{rate:.2f}x", rate)
         self.speed_combo.setCurrentIndex(2)
-        self.speed_combo.setFixedHeight(22)
+        self.speed_combo.setFixedHeight(19)
         self.speed_combo.currentIndexChanged.connect(self._on_speed_changed)
 
         self.mute_btn = QPushButton()

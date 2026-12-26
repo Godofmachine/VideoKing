@@ -221,6 +221,15 @@ class UpdateManager(QObject):
         self._auto_launch: bool = True
         self._check_worker: Optional[_CheckWorker] = None
         self._dl_worker: Optional[_DownloadWorker] = None
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._wait_workers)
+
+    def _wait_workers(self) -> None:
+        for w in (self._check_worker, self._dl_worker):
+            if w is not None and w.isRunning():
+                w.quit()
+                w.wait(1500)
 
     def check_for_updates(self, force: bool = False) -> None:
         if self.state in ("checking", "downloading"):

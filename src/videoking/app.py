@@ -265,11 +265,11 @@ QComboBox#speedCombo {
     background-color: #23232c;
     color: #ececf1;
     border: 1px solid #383846;
-    border-radius: 5px;
-    padding: 1px 18px 1px 8px;
-    font-size: 11px;
+    border-radius: 4px;
+    padding: 0px 14px 0px 6px;
+    font-size: 10.5px;
     font-weight: 600;
-    min-width: 58px;
+    min-width: 38px;
 }
 QComboBox#speedCombo:hover {
     background-color: #2d2d38;
@@ -278,10 +278,10 @@ QComboBox#speedCombo:hover {
 QComboBox#speedCombo::drop-down {
     subcontrol-origin: padding;
     subcontrol-position: top right;
-    width: 16px;
+    width: 13px;
     border-left: 1px solid #383846;
-    border-top-right-radius: 5px;
-    border-bottom-right-radius: 5px;
+    border-top-right-radius: 4px;
+    border-bottom-right-radius: 4px;
 }
 QComboBox#speedCombo::down-arrow {
     image: none;
