@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import os
 import random
+import sys
+import urllib.parse
 import webbrowser
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Optional
 
@@ -100,7 +103,7 @@ VIDEO_RATIO_PRESETS: list[tuple[str, Optional[str]]] = [
     ("5:4", "5:4"),
 ]
 VIDEO_FILTER = (
-    "Media Files (*.mp4 *.mkv *.avi *.mov *.wmv *.flv *.webm *.m4v *.ts *.mp3 *.flac *.wav);;"
+    "Media & Playlists (*.mp4 *.mkv *.avi *.mov *.wmv *.flv *.webm *.m4v *.ts *.mp3 *.flac *.wav *.xspf *.m3u *.m3u8 *.pls);;"
     "All Files (*.*)"
 )
 SUBTITLE_FILTER = "Subtitle Files (*.srt *.ass *.ssa *.vtt *.sub);;All Files (*.*)"
@@ -1281,7 +1284,96 @@ class MainWindow(QMainWindow):
             f"Source: {src}\nDuration: {length}\nAudio tracks: {audio_cnt}\nSubtitle tracks: {sub_cnt}",
         )
 
+    @staticmethod
+    def _parse_playlist_file(path: Path) -> list[tuple[str, str]]:
+        """Parse .xspf, .m3u/.m3u8, or .pls into [(source, display_title), ...]."""
+        ext = path.suffix.lower()
+        base_dir = path.parent
+        items: list[tuple[str, str]] = []
+
+        def _resolve_loc(loc: str) -> str:
+            loc = loc.strip()
+            if loc.startswith("file://"):
+                parsed = urllib.parse.urlparse(loc)
+                p = urllib.parse.unquote(parsed.path)
+                if sys.platform == "win32" and len(p) >= 3 and p[0] == "/" and p[2] == ":":
+                    p = p[1:]
+                return p
+            if "://" in loc:
+                return loc
+            candidate = Path(loc)
+            if not candidate.is_absolute():
+                candidate = base_dir / candidate
+            return str(candidate)
+
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            return items
+
+        if ext == ".xspf":
+            try:
+                root = ET.fromstring(text)
+                for track in root.iter():
+                    if track.tag.rsplit("}", 1)[-1] != "track":
+                        continue
+                    loc = ""
+                    title = ""
+                    for child in track:
+                        tag = child.tag.rsplit("}", 1)[-1]
+                        if tag == "location" and child.text:
+                            loc = child.text.strip()
+                        elif tag == "title" and child.text:
+                            title = child.text.strip()
+                    if loc:
+                        resolved = _resolve_loc(loc)
+                        items.append((resolved, title or (Path(resolved).name if "://" not in resolved else resolved)))
+            except Exception:
+                pass
+        elif ext in (".m3u", ".m3u8"):
+            pending_title = ""
+            for raw in text.splitlines():
+                line = raw.strip()
+                if not line:
+                    continue
+                if line.startswith("#EXTINF:"):
+                    if "," in line:
+                        pending_title = line.split(",", 1)[1].strip()
+                    continue
+                if line.startswith("#"):
+                    continue
+                resolved = _resolve_loc(line)
+                items.append((resolved, pending_title or (Path(resolved).name if "://" not in resolved else resolved)))
+                pending_title = ""
+        elif ext == ".pls":
+            entries: dict[str, str] = {}
+            titles: dict[str, str] = {}
+            for raw in text.splitlines():
+                line = raw.strip()
+                if "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                kl = k.strip().lower()
+                if kl.startswith("file"):
+                    entries[kl[4:]] = v.strip()
+                elif kl.startswith("title"):
+                    titles[kl[5:]] = v.strip()
+            for key in sorted(entries, key=lambda s: int(s) if s.isdigit() else 9999):
+                resolved = _resolve_loc(entries[key])
+                t = titles.get(key, "")
+                items.append((resolved, t or (Path(resolved).name if "://" not in resolved else resolved)))
+        return items
+
     def _add_to_playlist(self, source: str) -> None:
+        if "://" not in source:
+            p = Path(source)
+            if p.is_file() and p.suffix.lower() in (".xspf", ".m3u", ".m3u8", ".pls"):
+                parsed = self._parse_playlist_file(p)
+                if parsed:
+                    for item_src, item_label in parsed:
+                        self._playlist.append(item_src)
+                        self.playlist_widget.addItem(QListWidgetItem(item_label))
+                    return
         self._playlist.append(source)
         label = Path(source).name if "://" not in source else source
         self.playlist_widget.addItem(QListWidgetItem(label))

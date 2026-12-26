@@ -595,6 +595,24 @@ class FeatureTests(unittest.TestCase):
         with patch("videoking.updater.requests.get", return_value=fake_resp):
             self.assertIsNone(check_for_hot_patch("0.1.0", patch_root=patch_root))
 
+    def test_xspf_and_m3u_playlist_parsing(self) -> None:
+        xspf = self.tmp_path / "sample.xspf"
+        xspf.write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<playlist version="1" xmlns="http://xspf.org/ns/0/">\n'
+            "  <trackList>\n"
+            f"    <track><location>{self.wav_path.as_uri()}</location><title>First Track</title></track>\n"
+            "    <track><location>https://example.com/stream.m3u8</location></track>\n"
+            "  </trackList>\n"
+            "</playlist>\n",
+            encoding="utf-8",
+        )
+        parsed = MainWindow._parse_playlist_file(xspf)
+        self.assertEqual(len(parsed), 2)
+        self.assertEqual(parsed[0][1], "First Track")
+        self.assertTrue(parsed[0][0].endswith(self.wav_path.name))
+        self.assertEqual(parsed[1][0], "https://example.com/stream.m3u8")
+
 
 if __name__ == "__main__":
     unittest.main()
