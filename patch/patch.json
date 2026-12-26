@@ -1,7 +1,7 @@
 {
   "target_version": "0.1.0",
-  "patch_id": 3,
-  "sha256": "4b4c3aa6c97e85248dcea502d94a69b53392346840386c6fadc3bf35031931e5",
+  "patch_id": 4,
+  "sha256": "4a31828a67da0b75a171a822247e68da5dbf2ab2c53f162fd132642fc71b1e24",
   "url": "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/videoking-patch.zip",
-  "notes": "Add VLC-style audio playback cover/disc screen, .xspf/.m3u/.pls playlists, 1s cursor hide, rec counter, shortcuts, Help dialog, and PiP resize cursors"
+  "notes": "Align menu bar and bottom controls left margins"
 }

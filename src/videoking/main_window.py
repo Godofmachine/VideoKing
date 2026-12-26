@@ -808,7 +808,7 @@ class MainWindow(QMainWindow):
         self.controls_bar.setObjectName("vlcControlsBar")
         self.controls_bar.setMaximumHeight(46)
         ctrl_layout = QVBoxLayout(self.controls_bar)
-        ctrl_layout.setContentsMargins(10, 2, 10, 5)
+        ctrl_layout.setContentsMargins(16, 2, 16, 5)
         ctrl_layout.setSpacing(1)
 
         # Optional VLC Advanced Controls row (toggled via View -> Advanced Controls)
@@ -869,7 +869,7 @@ class MainWindow(QMainWindow):
 
         # Row 2: Sleek Modern Transport Controls (Left) + Volume (Right)
         btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(6, 1, 0, 2)
+        btn_row.setContentsMargins(0, 1, 0, 2)
         btn_row.setSpacing(2)
 
         self._ic_play = icon_play()

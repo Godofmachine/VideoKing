@@ -21,6 +21,7 @@ QMenuBar {
     background-color: #1b1b20;
     color: #d8d8e0;
     border-bottom: 1px solid #24242b;
+    padding-left: 8px;
 }
 QMenuBar::item {
     padding: 2px 8px;
