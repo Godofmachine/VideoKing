@@ -72,15 +72,24 @@ class VLCEngine:
         self.player: vlc.MediaPlayer = self._create_player(self.instance)
 
     def _create_instance(self) -> vlc.Instance:
-        args = [
+        base_args = [
             "--no-video-title-show",
             "--quiet",
-            f"--sub-margin={self._sub_margin}",
-            f"--freetype-color={self._sub_color}",
         ]
+        extra_args = [f"--sub-margin={self._sub_margin}"]
+        if self._sub_color != 0xFFFFFF:
+            extra_args.append(f"--freetype-color={self._sub_color}")
         if self._sub_font_size > 0:
-            args.append(f"--freetype-fontsize={self._sub_font_size}")
-        return vlc.Instance(*args)
+            extra_args.append(f"--freetype-fontsize={self._sub_font_size}")
+
+        for args in (base_args + extra_args, base_args, []):
+            try:
+                inst = vlc.Instance(*args)
+                if inst is not None:
+                    return inst
+            except Exception:
+                continue
+        raise RuntimeError("Failed to initialize LibVLC instance.")
 
     def _create_player(self, inst: vlc.Instance) -> vlc.MediaPlayer:
         player = inst.media_player_new()
