@@ -51,6 +51,7 @@ class VideoSurface(QFrame):
         super().__init__(parent)
         self.setStyleSheet("background-color: #000000;")
         self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
+        self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.ArrowCursor)
 
     def mouseDoubleClickEvent(self, event) -> None:
@@ -640,6 +641,7 @@ class PiPWindow(QWidget):
         self._resize_dir: Optional[str] = None
         self._start_geo: Optional[QRect] = None
         self._last_hover_tick = 0
+        self._idle_cursor_ticks = 0
         self._last_cursor_pos = QCursor.pos()
         self._dismissed_by_tap = False
 
@@ -693,6 +695,7 @@ class PiPWindow(QWidget):
     def hide_pip(self) -> None:
         self._hover_timer.stop()
         self.overlay.hide()
+        self._update_cursor(QPoint(-1, -1), blank=False)
         self.hide()
 
     def _reposition_overlay(self) -> None:
@@ -715,14 +718,18 @@ class PiPWindow(QWidget):
         on_controls = self.overlay.isVisible() and self.overlay.geometry().contains(cursor)
         if moved or self.overlay.is_seeking:
             self._last_hover_tick = 0
+            self._idle_cursor_ticks = 0
             if moved:
                 self._dismissed_by_tap = False
+            if inside_pip:
+                self._update_cursor(self.mapFromGlobal(cursor), blank=False)
             if inside_pip and not self.overlay.isVisible() and not self._dismissed_by_tap and moved:
                 self._reposition_overlay()
                 self.overlay.show()
                 self.overlay.raise_()
         else:
             if not inside_pip:
+                self._idle_cursor_ticks = 0
                 self._dismissed_by_tap = False
                 if self.overlay.isVisible() and sys.platform == "win32":
                     user32 = ctypes.windll.user32
@@ -730,6 +737,14 @@ class PiPWindow(QWidget):
                         self.overlay.hide()
                         self._last_hover_tick = 0
                         return
+            else:
+                self._idle_cursor_ticks += 1
+                if on_controls:
+                    self._idle_cursor_ticks = 0
+                self._update_cursor(
+                    self.mapFromGlobal(cursor),
+                    blank=(self._idle_cursor_ticks >= 8 and not on_controls),
+                )
             if self.overlay.isVisible():
                 self._last_hover_tick += 1
                 # 5s (42 ticks) when cursor is on the control panel, 1s (8 ticks) otherwise
@@ -798,18 +813,23 @@ class PiPWindow(QWidget):
             self._start_geo = self.geometry()
         super().mousePressEvent(event)
 
-    def _update_cursor(self, pos: QPoint) -> None:
-        hit = self._hit_test(pos)
-        if hit in ("tl", "br"):
-            self.setCursor(Qt.CursorShape.SizeFDiagCursor)
+    def _update_cursor(self, pos: QPoint, blank: bool = False) -> None:
+        hit = self._hit_test(pos) if (pos.x() >= 0 and pos.y() >= 0) else None
+        if blank and hit is None:
+            shape = Qt.CursorShape.BlankCursor
+        elif hit in ("tl", "br"):
+            shape = Qt.CursorShape.SizeFDiagCursor
         elif hit in ("tr", "bl"):
-            self.setCursor(Qt.CursorShape.SizeBDiagCursor)
+            shape = Qt.CursorShape.SizeBDiagCursor
         elif hit in ("l", "r"):
-            self.setCursor(Qt.CursorShape.SizeHorCursor)
+            shape = Qt.CursorShape.SizeHorCursor
         elif hit in ("t", "b"):
-            self.setCursor(Qt.CursorShape.SizeVerCursor)
+            shape = Qt.CursorShape.SizeVerCursor
         else:
-            self.setCursor(Qt.CursorShape.ArrowCursor)
+            shape = Qt.CursorShape.ArrowCursor
+        self.setCursor(shape)
+        if self._surface is not None:
+            self._surface.setCursor(shape)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._drag_pos is not None and self._start_geo is not None:

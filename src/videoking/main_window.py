@@ -441,6 +441,19 @@ class MainWindow(QMainWindow):
         self._fs_hover_timer.setInterval(120)
         self._fs_hover_timer.timeout.connect(self._check_fullscreen_hover)
 
+        self._cursor_last_pos = QCursor.pos()
+        self._cursor_idle_ticks = 0
+        self._cursor_timer = QTimer(self)
+        self._cursor_timer.setInterval(150)
+        self._cursor_timer.timeout.connect(self._check_main_cursor)
+        self._cursor_timer.start()
+
+        self._is_recording = False
+        self._rec_elapsed_sec = 0
+        self._rec_timer = QTimer(self)
+        self._rec_timer.setInterval(1000)
+        self._rec_timer.timeout.connect(self._tick_recording_timer)
+
         self.pip_window.exited.connect(self.exit_pip)
         self.pip_window.closed_silently.connect(self.close_pip_silently)
         self.pip_window.overlay.play_pause_clicked.connect(self.toggle_play)
@@ -635,12 +648,17 @@ class MainWindow(QMainWindow):
         adv_row.setSpacing(6)
         adv_rec = QPushButton(" Rec")
         adv_rec.setIcon(icon_record())
+        adv_rec.setToolTip(f"Record / Stop Recording (Shift+R) — saves to {Path.home() / 'Videos'}")
+        self._adv_rec_btn = adv_rec
         adv_snap = QPushButton(" Snapshot")
         adv_snap.setIcon(icon_snapshot())
+        adv_snap.setToolTip("Take Snapshot (Shift+S)")
         adv_ab = QPushButton(" A-B")
         adv_ab.setIcon(icon_ab_loop())
+        adv_ab.setToolTip("Toggle A-B Loop (Shift+A)")
         adv_frame = QPushButton(" Step")
         adv_frame.setIcon(icon_frame_step())
+        adv_frame.setToolTip("Frame Step (E)")
         for b in (adv_rec, adv_snap, adv_ab, adv_frame):
             b.setObjectName("iconBtn")
             b.setIconSize(QSize(15, 15))
@@ -783,6 +801,12 @@ class MainWindow(QMainWindow):
         ):
             btn_row.addWidget(w)
 
+        self._rec_badge = QLabel("● REC 00:00")
+        self._rec_badge.setStyleSheet("color: #ef4444; font-weight: 700; font-size: 11px; padding: 0 6px;")
+        self._rec_badge.setToolTip(f"Recording to {Path.home() / 'Videos'} (Shift+R to stop)")
+        self._rec_badge.hide()
+
+        btn_row.addWidget(self._rec_badge)
         btn_row.addStretch(1)
         btn_row.addWidget(self.speed_label)
         btn_row.addWidget(self.speed_combo)
@@ -965,6 +989,8 @@ class MainWindow(QMainWindow):
 
         # Help
         help_menu = menu_bar.addMenu("&Help")
+        help_menu.addAction("Keyboard & Control Shortcuts...", self._show_shortcuts_dialog, QKeySequence("F1"))
+        help_menu.addSeparator()
         help_menu.addAction("Check for Updates...", self.check_for_updates)
         self._auto_dl_act = QAction("Automatically Download Updates", self, checkable=True)
         self._auto_dl_act.setChecked(get_auto_download_updates())
@@ -1014,6 +1040,9 @@ class MainWindow(QMainWindow):
         self._bind_shortcut("J", lambda: self._adjust_audio_delay(-50))
         self._bind_shortcut("K", lambda: self._adjust_audio_delay(50))
         self._bind_shortcut("E", self.frame_step)
+        self._bind_shortcut("Shift+R", self.toggle_record)
+        self._bind_shortcut("Shift+S", self.take_snapshot)
+        self._bind_shortcut("Shift+A", self.toggle_ab_loop)
         self._bind_shortcut("[", lambda: self._step_speed(-1))
         self._bind_shortcut("]", lambda: self._step_speed(1))
         self._bind_shortcut("-", lambda: self._step_speed(-1))
@@ -1837,15 +1866,41 @@ class MainWindow(QMainWindow):
         self.engine.set_rotation(rotate_type)
         self.show_osd(f"Video: {label}")
 
+    def _tick_recording_timer(self) -> None:
+        if not self._is_recording:
+            return
+        self._rec_elapsed_sec += 1
+        mins, secs = divmod(self._rec_elapsed_sec, 60)
+        hrs, mins = divmod(mins, 60)
+        stamp = f"{hrs:02d}:{mins:02d}:{secs:02d}" if hrs else f"{mins:02d}:{secs:02d}"
+        text = f"● REC {stamp}"
+        self._rec_badge.setText(text)
+        self._adv_rec_btn.setText(f" {text}")
+
     def toggle_record(self) -> None:
         vids = Path.home() / "Videos"
+        vids.mkdir(parents=True, exist_ok=True)
         recording, path = self.engine.toggle_recording(str(vids))
         if path is None:
             self.show_osd("No media to record")
             return
-        msg = f"Recording -> {Path(path).name}" if recording else f"Saved recording: {Path(path).name}"
+        self._is_recording = recording
+        if recording:
+            self._rec_elapsed_sec = 0
+            self._rec_badge.setText("● REC 00:00")
+            self._rec_badge.show()
+            self._adv_rec_btn.setText(" ● REC 00:00")
+            self._adv_rec_btn.setStyleSheet("padding: 0 8px; color: #ef4444; font-weight: 700;")
+            self._rec_timer.start()
+            msg = f"Recording -> {vids}"
+        else:
+            self._rec_timer.stop()
+            self._rec_badge.hide()
+            self._adv_rec_btn.setText(" Rec")
+            self._adv_rec_btn.setStyleSheet("padding: 0 8px;")
+            msg = f"Saved recording: {Path(path).name} (in {vids})"
         self.show_osd(msg)
-        self.statusBar().showMessage(msg, 4000)
+        self.statusBar().showMessage(msg, 6000)
 
     def convert_media_dialog(self) -> None:
         src, _ = QFileDialog.getOpenFileName(self, "Select Media to Convert", "", VIDEO_FILTER)
@@ -2123,6 +2178,73 @@ class MainWindow(QMainWindow):
         dlg.exec()
         self._auto_dl_act.setChecked(get_auto_download_updates())
 
+    def _show_shortcuts_dialog(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Keyboard & Control Shortcuts — VideoKing")
+        dlg.setMinimumSize(520, 460)
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        layout = QVBoxLayout(dlg)
+        view = QTextEdit()
+        view.setReadOnly(True)
+        view.setHtml(
+            """
+            <style>
+              body { font-family: 'Segoe UI', sans-serif; color: #ececf1; font-size: 13px; }
+              h3 { color: #f59e0b; margin: 12px 0 4px 0; font-size: 13px; }
+              table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+              td { padding: 3px 6px; border-bottom: 1px solid #24252b; }
+              td.k { width: 38%; font-family: monospace; color: #fbbf24; font-weight: 600; }
+            </style>
+            <h3>Playback &amp; Seeking</h3>
+            <table>
+              <tr><td class="k">Space</td><td>Play / Pause</td></tr>
+              <tr><td class="k">Left / Right</td><td>Seek -5s / +5s</td></tr>
+              <tr><td class="k">Shift + Left / Right</td><td>Seek -3s / +3s</td></tr>
+              <tr><td class="k">Alt + Left / Right</td><td>Seek -10s / +10s</td></tr>
+              <tr><td class="k">Ctrl + Left / Right</td><td>Seek -1 min / +1 min</td></tr>
+              <tr><td class="k">Ctrl+Alt + Left / Right</td><td>Seek -5 min / +5 min</td></tr>
+              <tr><td class="k">[ / ] or - / +</td><td>Decrease / Increase Speed</td></tr>
+              <tr><td class="k">=</td><td>Reset Speed to 1.00x</td></tr>
+              <tr><td class="k">N / P</td><td>Next / Previous in Playlist</td></tr>
+              <tr><td class="k">R / Shift+L</td><td>Toggle Shuffle / Cycle Repeat</td></tr>
+              <tr><td class="k">T</td><td>Show Elapsed / Remaining Time</td></tr>
+            </table>
+            <h3>Advanced Controls</h3>
+            <table>
+              <tr><td class="k">Shift+R</td><td>Record / Stop Recording (saves to ~/Videos)</td></tr>
+              <tr><td class="k">Shift+S</td><td>Take Video Snapshot</td></tr>
+              <tr><td class="k">Shift+A</td><td>Set / Clear A-B Loop</td></tr>
+              <tr><td class="k">E</td><td>Frame-by-Frame Step</td></tr>
+            </table>
+            <h3>Audio &amp; Subtitles</h3>
+            <table>
+              <tr><td class="k">Up / Down / Scroll</td><td>Volume Up / Down (up to 125%)</td></tr>
+              <tr><td class="k">M</td><td>Mute / Unmute</td></tr>
+              <tr><td class="k">B</td><td>Cycle Audio Track</td></tr>
+              <tr><td class="k">J / K</td><td>Audio Delay -50ms / +50ms</td></tr>
+              <tr><td class="k">S</td><td>Download / Search Subtitles</td></tr>
+              <tr><td class="k">V</td><td>Cycle Subtitle Track</td></tr>
+              <tr><td class="k">G / H</td><td>Subtitle Delay -50ms / +50ms</td></tr>
+              <tr><td class="k">Shift+G</td><td>AI Auto-Sync Subtitles</td></tr>
+            </table>
+            <h3>Video, PiP &amp; Window</h3>
+            <table>
+              <tr><td class="k">F / Double-Click</td><td>Toggle Fullscreen</td></tr>
+              <tr><td class="k">Shift+P</td><td>Toggle Picture-in-Picture (PiP)</td></tr>
+              <tr><td class="k">A / C / Z</td><td>Cycle Aspect Ratio / Crop / Zoom</td></tr>
+              <tr><td class="k">L</td><td>Toggle Playlist</td></tr>
+              <tr><td class="k">Ctrl+1 .. Ctrl+9</td><td>Open Recent Media</td></tr>
+              <tr><td class="k">Esc</td><td>Exit Fullscreen / PiP</td></tr>
+              <tr><td class="k">F1</td><td>Show This Shortcuts Guide</td></tr>
+            </table>
+            """
+        )
+        layout.addWidget(view)
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(dlg.accept)
+        layout.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignRight)
+        dlg.exec()
+
     def _show_about(self) -> None:
         QMessageBox.about(
             self,
@@ -2199,6 +2321,40 @@ class MainWindow(QMainWindow):
         x = self.x() + (self.width() - w) // 2
         y = self.y() + self.height() - h - 18
         self.fs_overlay.setGeometry(x, y, w, h)
+
+    def _check_main_cursor(self) -> None:
+        if not self.isVisible() or self._is_pip:
+            return
+        if QApplication.activePopupWidget() is not None or QApplication.activeModalWidget() is not None:
+            self._cursor_idle_ticks = 0
+            self.video_surface.setCursor(Qt.CursorShape.ArrowCursor)
+            self.unsetCursor()
+            return
+        cursor = QCursor.pos()
+        moved = cursor != self._cursor_last_pos
+        self._cursor_last_pos = cursor
+
+        video_rect = QRect(
+            self.video_surface.mapToGlobal(QPoint(0, 0)),
+            self.video_surface.size(),
+        )
+        inside_video = self.video_surface.isVisible() and video_rect.contains(cursor)
+        over_fs = self.fs_overlay.isVisible() and self.fs_overlay.geometry().contains(cursor)
+        over_resume = self.resume_banner.isVisible() and QRect(
+            self.resume_banner.mapToGlobal(QPoint(0, 0)),
+            self.resume_banner.size(),
+        ).contains(cursor)
+
+        if moved or not inside_video or over_fs or over_resume:
+            self._cursor_idle_ticks = 0
+            self.video_surface.setCursor(Qt.CursorShape.ArrowCursor)
+            self.unsetCursor()
+        else:
+            self._cursor_idle_ticks += 1
+            if self._cursor_idle_ticks >= 7:
+                self.video_surface.setCursor(Qt.CursorShape.BlankCursor)
+                if self.isFullScreen():
+                    self.setCursor(Qt.CursorShape.BlankCursor)
 
     def _check_fullscreen_hover(self) -> None:
         if not self.isFullScreen():
