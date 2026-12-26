@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -31,6 +35,19 @@ from . import __version__
 from .subtitle_service import load_config, save_config
 
 DEFAULT_UPDATE_SOURCE = "Godofmachine/VideoKing"
+PATCH_MANIFEST_URL = (
+    "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/patch.json"
+)
+PATCH_ROOT = Path.home() / ".floating_vlc" / "app_patch"
+
+
+@dataclass
+class HotPatchInfo:
+    target_version: str
+    patch_id: int
+    sha256: str
+    download_url: str
+    notes: str = ""
 
 
 @dataclass
@@ -41,6 +58,8 @@ class UpdateInfo:
     download_url: str = ""
     release_notes: str = ""
     page_url: str = ""
+    is_hot_patch: bool = False
+    hot_patch: Optional[HotPatchInfo] = None
 
 
 def parse_version(version_str: str) -> tuple[int, ...]:
@@ -156,6 +175,94 @@ def check_for_updates(
     )
 
 
+def get_installed_patch_id(
+    current_version: str = __version__,
+    patch_root: Optional[Path] = None,
+) -> int:
+    """Return the currently applied hot-patch ID for current_version, or 0."""
+    root = patch_root or PATCH_ROOT
+    meta_file = root / "patch_meta.json"
+    if not meta_file.is_file():
+        return 0
+    try:
+        data = json.loads(meta_file.read_text(encoding="utf-8"))
+        if str(data.get("target_version", "")) != current_version:
+            return 0
+        return int(data.get("patch_id", 0) or 0)
+    except Exception:
+        return 0
+
+
+def check_for_hot_patch(
+    current_version: str = __version__,
+    manifest_url: str = PATCH_MANIFEST_URL,
+    timeout: int = 8,
+    patch_root: Optional[Path] = None,
+) -> Optional[HotPatchInfo]:
+    """Check GitHub raw patch.json for a lightweight Python hot-patch."""
+    headers = {"User-Agent": f"VideoKing/{current_version}", "Accept": "application/json"}
+    resp = requests.get(manifest_url, headers=headers, timeout=timeout)
+    if resp.status_code == 404:
+        return None
+    resp.raise_for_status()
+    data = resp.json()
+    target = str(data.get("target_version", "")).strip()
+    patch_id = int(data.get("patch_id", 0) or 0)
+    dl_url = str(data.get("url", "")).strip()
+    sha256 = str(data.get("sha256", "")).strip().lower()
+    if not target or target != current_version or patch_id <= 0 or not dl_url:
+        return None
+    if patch_id <= get_installed_patch_id(current_version, patch_root=patch_root):
+        return None
+    return HotPatchInfo(
+        target_version=target,
+        patch_id=patch_id,
+        sha256=sha256,
+        download_url=dl_url,
+        notes=str(data.get("notes", "")).strip(),
+    )
+
+
+def apply_hot_patch_zip(
+    zip_path: Path,
+    patch_info: HotPatchInfo,
+    patch_root: Optional[Path] = None,
+) -> Path:
+    """Verify SHA-256 and extract videoking-patch.zip into the user patch directory."""
+    raw = zip_path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest().lower()
+    if patch_info.sha256 and digest != patch_info.sha256:
+        raise RuntimeError("Hot-patch SHA-256 verification failed.")
+
+    root = patch_root or PATCH_ROOT
+    root.parent.mkdir(parents=True, exist_ok=True)
+    staging = root.parent / f".{root.name}_staging"
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True, exist_ok=True)
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        zf.extractall(staging)
+
+    if not (staging / "videoking" / "__init__.py").is_file():
+        shutil.rmtree(staging, ignore_errors=True)
+        raise RuntimeError("Hot-patch archive is missing videoking/__init__.py.")
+
+    meta = {
+        "target_version": patch_info.target_version,
+        "patch_id": patch_info.patch_id,
+        "sha256": digest,
+    }
+    (staging / "patch_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+    backup = root.parent / f".{root.name}_old"
+    shutil.rmtree(backup, ignore_errors=True)
+    if root.exists():
+        root.rename(backup)
+    staging.rename(root)
+    shutil.rmtree(backup, ignore_errors=True)
+    return root
+
+
 class _CheckWorker(QThread):
     finished_ok = Signal(object)
     failed = Signal(str)
@@ -167,6 +274,22 @@ class _CheckWorker(QThread):
     def run(self) -> None:
         try:
             info = check_for_updates(self.source, __version__)
+            if not info.has_update:
+                try:
+                    patch = check_for_hot_patch(__version__)
+                except Exception:
+                    patch = None
+                if patch is not None:
+                    info = UpdateInfo(
+                        current_version=__version__,
+                        latest_version=f"{patch.target_version}+p{patch.patch_id}",
+                        has_update=True,
+                        download_url=patch.download_url,
+                        release_notes=patch.notes or "Lightweight hotfix update.",
+                        page_url=f"https://github.com/{self.source}",
+                        is_hot_patch=True,
+                        hot_patch=patch,
+                    )
             self.finished_ok.emit(info)
         except Exception as exc:
             self.failed.emit(str(exc))
@@ -177,15 +300,24 @@ class _DownloadWorker(QThread):
     finished_ok = Signal(str)
     failed = Signal(str)
 
-    def __init__(self, url: str, version: str) -> None:
+    def __init__(self, url: str, version: str, hot_patch: Optional[HotPatchInfo] = None) -> None:
         super().__init__()
         self.url = url
         self.version = version
+        self.hot_patch = hot_patch
 
     def run(self) -> None:
         try:
             url_name = self.url.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
-            ext = ".exe" if url_name.lower().endswith(".exe") else (".tar.gz" if url_name.lower().endswith(".tar.gz") else "")
+            ext = (
+                ".zip"
+                if self.hot_patch is not None
+                else (
+                    ".exe"
+                    if url_name.lower().endswith(".exe")
+                    else (".tar.gz" if url_name.lower().endswith(".tar.gz") else "")
+                )
+            )
             dest = Path(tempfile.gettempdir()) / f"VideoKingUpdate_{self.version}{ext}"
             with requests.get(self.url, stream=True, timeout=30) as resp:
                 resp.raise_for_status()
@@ -199,6 +331,8 @@ class _DownloadWorker(QThread):
                         downloaded += len(chunk)
                         if total > 0:
                             self.progress.emit(min(100, int(downloaded * 100 / total)))
+            if self.hot_patch is not None:
+                apply_hot_patch_zip(dest, self.hot_patch)
             self.progress.emit(100)
             self.finished_ok.emit(str(dest))
         except Exception as exc:
@@ -287,7 +421,11 @@ class UpdateManager(QObject):
         self.state_changed.emit()
         self.progress_changed.emit(0)
 
-        self._dl_worker = _DownloadWorker(self.info.download_url, self.info.latest_version)
+        self._dl_worker = _DownloadWorker(
+            self.info.download_url,
+            self.info.latest_version,
+            hot_patch=self.info.hot_patch,
+        )
         self._dl_worker.progress.connect(self._on_dl_progress)
         self._dl_worker.finished_ok.connect(self._on_dl_ok)
         self._dl_worker.failed.connect(self._on_dl_failed)
@@ -313,6 +451,23 @@ class UpdateManager(QObject):
         self.state_changed.emit()
 
     def launch_installer_and_quit(self) -> None:
+        if self.info and self.info.is_hot_patch:
+            try:
+                cmd = (
+                    [sys.executable, *sys.argv[1:]]
+                    if getattr(sys, "frozen", False)
+                    else [sys.executable, "-m", "videoking", *sys.argv[1:]]
+                )
+                kwargs: dict = {}
+                if sys.platform == "win32":
+                    kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0)
+                subprocess.Popen(cmd, **kwargs)
+                QApplication.quit()
+            except Exception as exc:
+                self.state = "error"
+                self.status_text = f"Failed to restart app: {exc}"
+                self.state_changed.emit()
+            return
         if not self.installer_path:
             return
         try:

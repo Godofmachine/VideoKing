@@ -548,6 +548,53 @@ class FeatureTests(unittest.TestCase):
             finally:
                 win.close()
 
+    def test_hot_patch_check_and_apply(self) -> None:
+        import hashlib
+        import zipfile
+        from unittest.mock import MagicMock, patch
+        from videoking.updater import (
+            HotPatchInfo,
+            apply_hot_patch_zip,
+            check_for_hot_patch,
+            get_installed_patch_id,
+        )
+
+        patch_root = self.tmp_path / "app_patch"
+        zip_path = self.tmp_path / "test_patch.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("videoking/__init__.py", '__version__ = "0.1.0"\n')
+            zf.writestr("videoking/app.py", "def main():\n    return 0\n")
+        digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+
+        fake_resp = MagicMock()
+        fake_resp.status_code = 200
+        fake_resp.raise_for_status.return_value = None
+        fake_resp.json.return_value = {
+            "target_version": "0.1.0",
+            "patch_id": 2,
+            "sha256": digest,
+            "url": "https://example.com/patch.zip",
+            "notes": "Hotfix",
+        }
+        with patch("videoking.updater.requests.get", return_value=fake_resp):
+            info = check_for_hot_patch("0.1.0", patch_root=patch_root)
+            self.assertIsNotNone(info)
+            self.assertEqual(info.patch_id, 2)
+
+        # Bad SHA-256 must fail
+        bad_info = HotPatchInfo("0.1.0", 2, "0" * 64, "https://example.com/patch.zip")
+        with self.assertRaises(RuntimeError):
+            apply_hot_patch_zip(zip_path, bad_info, patch_root=patch_root)
+
+        # Valid SHA-256 extracts and records patch_id
+        apply_hot_patch_zip(zip_path, info, patch_root=patch_root)
+        self.assertTrue((patch_root / "videoking" / "app.py").is_file())
+        self.assertEqual(get_installed_patch_id("0.1.0", patch_root=patch_root), 2)
+
+        # Same or lower patch_id is skipped
+        with patch("videoking.updater.requests.get", return_value=fake_resp):
+            self.assertIsNone(check_for_hot_patch("0.1.0", patch_root=patch_root))
+
 
 if __name__ == "__main__":
     unittest.main()
