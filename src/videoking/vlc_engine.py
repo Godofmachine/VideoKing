@@ -460,6 +460,32 @@ class VLCEngine:
             if pos > 0:
                 self.seek_ms(pos)
 
+    def get_video_track_count(self) -> int:
+        try:
+            cnt = self.player.video_get_track_count()
+            return int(cnt) if cnt is not None and cnt > 0 else 0
+        except Exception:
+            return 0
+
+    def get_media_metadata(self) -> dict[str, str]:
+        media = self.player.get_media()
+        if media is None:
+            return {}
+        out: dict[str, str] = {}
+        for key, meta_enum in (
+            ("title", vlc.Meta.Title),
+            ("artist", vlc.Meta.Artist),
+            ("album", vlc.Meta.Album),
+            ("artwork_url", vlc.Meta.ArtworkURL),
+        ):
+            try:
+                val = media.get_meta(meta_enum)
+                if val:
+                    out[key] = str(val).strip()
+            except Exception:
+                pass
+        return out
+
     def take_snapshot(self, output_dir: str) -> bool:
         return self.player.video_take_snapshot(0, output_dir, 0, 0) == 0
 

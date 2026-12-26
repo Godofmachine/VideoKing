@@ -1,7 +1,7 @@
 {
   "target_version": "0.1.0",
-  "patch_id": 2,
-  "sha256": "0fe4b90a69b7805a30575cbe77431046a6078486347d1136f7579c4264284cb6",
+  "patch_id": 3,
+  "sha256": "4b4c3aa6c97e85248dcea502d94a69b53392346840386c6fadc3bf35031931e5",
   "url": "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/videoking-patch.zip",
-  "notes": "Add .xspf/.m3u/.pls playlist support, 1s cursor hide, rec counter, shortcuts, Help dialog, and PiP resize cursors"
+  "notes": "Add VLC-style audio playback cover/disc screen, .xspf/.m3u/.pls playlists, 1s cursor hide, rec counter, shortcuts, Help dialog, and PiP resize cursors"
 }

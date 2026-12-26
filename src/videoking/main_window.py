@@ -284,6 +284,168 @@ class _IdleBrandCanvas(QWidget):
         )
 
 
+class _AudioCoverCanvas(QWidget):
+    """VLC-inspired audio playback screen with album art (or disc emblem) & reflection."""
+
+    double_clicked = Signal()
+    wheel_scrolled = Signal(int)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setStyleSheet("background-color: #050508;")
+        self._title = ""
+        self._subtitle = ""
+        self._art_url = ""
+        self._art_pixmap = None
+
+    def set_metadata(self, title: str, subtitle: str = "", artwork_url: str = "") -> None:
+        if title == self._title and subtitle == self._subtitle and artwork_url == self._art_url:
+            return
+        self._title = title
+        self._subtitle = subtitle
+        if artwork_url != self._art_url:
+            self._art_url = artwork_url
+            self._art_pixmap = None
+            if artwork_url.startswith("file://"):
+                parsed = urllib.parse.urlparse(artwork_url)
+                local_path = urllib.parse.unquote(parsed.path)
+                if sys.platform == "win32" and len(local_path) >= 3 and local_path[0] == "/" and local_path[2] == ":":
+                    local_path = local_path[1:]
+                if Path(local_path).is_file():
+                    from PySide6.QtGui import QPixmap
+
+                    pix = QPixmap(local_path)
+                    if not pix.isNull():
+                        self._art_pixmap = pix
+        self.update()
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        self.double_clicked.emit()
+        super().mouseDoubleClickEvent(event)
+
+    def wheelEvent(self, event) -> None:
+        delta = event.angleDelta().y() or event.pixelDelta().y()
+        if delta != 0:
+            if getattr(event, "inverted", lambda: False)():
+                delta = -delta
+            self.wheel_scrolled.emit(int(delta))
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.fillRect(self.rect(), QColor("#050508"))
+
+        cx = self.width() / 2.0
+        cy = self.height() / 2.0 - 34.0
+        size = 168.0
+        card_rect = QRectF(cx - size / 2.0, cy - size / 2.0, size, size)
+
+        # Subtle radial backdrop glow
+        glow = QLinearGradient(cx, cy - size, cx, cy + size)
+        glow.setColorAt(0.0, QColor(245, 158, 11, 24))
+        glow.setColorAt(1.0, QColor(5, 5, 8, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(glow))
+        painter.drawEllipse(QPointF(cx, cy), size * 0.95, size * 0.95)
+
+        # Card surface
+        clip = QPainterPath()
+        clip.addRoundedRect(card_rect, 14.0, 14.0)
+        painter.save()
+        painter.setClipPath(clip)
+        if self._art_pixmap is not None:
+            scaled = self._art_pixmap.scaled(
+                int(size),
+                int(size),
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            sx = (scaled.width() - int(size)) // 2
+            sy = (scaled.height() - int(size)) // 2
+            painter.drawPixmap(card_rect.toRect(), scaled, QRect(sx, sy, int(size), int(size)))
+        else:
+            card_grad = QLinearGradient(card_rect.topLeft(), card_rect.bottomRight())
+            card_grad.setColorAt(0.0, QColor("#22232c"))
+            card_grad.setColorAt(1.0, QColor("#121218"))
+            painter.fillRect(card_rect, QBrush(card_grad))
+
+            # Subtle silver disc behind emblem (VLC-style)
+            disc_center = QPointF(cx + 18.0, cy + 8.0)
+            disc_grad = QLinearGradient(cx - 40, cy - 50, cx + 70, cy + 60)
+            disc_grad.setColorAt(0.0, QColor("#e5e7eb"))
+            disc_grad.setColorAt(0.5, QColor("#9ca3af"))
+            disc_grad.setColorAt(1.0, QColor("#d1d5db"))
+            painter.setBrush(QBrush(disc_grad))
+            painter.drawEllipse(disc_center, 48.0, 48.0)
+            painter.setBrush(QColor("#17171f"))
+            painter.drawEllipse(disc_center, 13.0, 13.0)
+
+            # VideoKing gold crown emblem on the left
+            crown_cx = cx - 22.0
+            crown_cy = cy - 4.0
+            crown_poly = QPolygonF(
+                [
+                    QPointF(crown_cx - 32, crown_cy + 16),
+                    QPointF(crown_cx - 36, crown_cy - 12),
+                    QPointF(crown_cx - 16, crown_cy + 2),
+                    QPointF(crown_cx, crown_cy - 22),
+                    QPointF(crown_cx + 16, crown_cy + 2),
+                    QPointF(crown_cx + 36, crown_cy - 12),
+                    QPointF(crown_cx + 32, crown_cy + 16),
+                ]
+            )
+            gold = QLinearGradient(crown_cx, crown_cy - 24, crown_cx, crown_cy + 20)
+            gold.setColorAt(0.0, QColor("#fbbf24"))
+            gold.setColorAt(1.0, QColor("#ea580c"))
+            painter.setBrush(QBrush(gold))
+            painter.drawPolygon(crown_poly)
+            painter.drawRoundedRect(QRectF(crown_cx - 32, crown_cy + 18, 64, 7), 3.0, 3.0)
+        painter.restore()
+
+        # Subtle card hairline border
+        painter.setPen(QPen(QColor(255, 255, 255, 32), 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(card_rect, 14.0, 14.0)
+
+        # Subtle VLC-style reflection strip below card
+        refl_rect = QRectF(card_rect.left(), card_rect.bottom() + 4.0, size, 26.0)
+        refl_grad = QLinearGradient(refl_rect.topLeft(), refl_rect.bottomLeft())
+        refl_grad.setColorAt(0.0, QColor(255, 255, 255, 24))
+        refl_grad.setColorAt(1.0, QColor(5, 5, 8, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(refl_grad))
+        painter.drawRoundedRect(refl_rect, 10.0, 10.0)
+
+        # Track title & artist/album
+        text_y = card_rect.bottom() + 36.0
+        painter.setPen(QColor("#f4f4f8"))
+        painter.setFont(QFont("Segoe UI", 14, QFont.Weight.DemiBold))
+        painter.drawText(
+            QRectF(24, text_y, self.width() - 48, 28),
+            Qt.AlignmentFlag.AlignCenter,
+            self._title or "Audio Track",
+        )
+        if self._subtitle:
+            painter.setPen(QColor("#9ca3af"))
+            painter.setFont(QFont("Segoe UI", 10))
+            painter.drawText(
+                QRectF(24, text_y + 28, self.width() - 48, 22),
+                Qt.AlignmentFlag.AlignCenter,
+                self._subtitle,
+            )
+        painter.setPen(QColor(156, 163, 175, 135))
+        painter.setFont(QFont("Segoe UI", 9))
+        painter.drawText(
+            QRectF(24, text_y + (52 if self._subtitle else 30), self.width() - 48, 20),
+            Qt.AlignmentFlag.AlignCenter,
+            "Audio Playback  •  Audio → Visualizations for spectrum",
+        )
+
+
 class _VlcVolumeRamp(QWidget):
     """Modernized VLC-style diagonal wedge volume slider with percentage."""
 
@@ -619,6 +781,11 @@ class MainWindow(QMainWindow):
         pip_ph_layout.addWidget(pip_ph_title)
         pip_ph_layout.addWidget(pip_ph_btn, 0, Qt.AlignmentFlag.AlignCenter)
         self.video_stack.addWidget(self.pip_placeholder)
+
+        self.audio_canvas = _AudioCoverCanvas()
+        self.audio_canvas.double_clicked.connect(self.toggle_fullscreen)
+        self.audio_canvas.wheel_scrolled.connect(self._on_video_wheel)
+        self.video_stack.addWidget(self.audio_canvas)
 
         # Page 3: Embedded Web Player for CineKing HTML/iframe streams (lazy QWebEngineView)
         self.web_player_container = QWidget()
@@ -1400,10 +1567,17 @@ class MainWindow(QMainWindow):
                 return
 
             self._stop_web_embed()
-            self.video_stack.setCurrentIndex(1)
+            audio_exts = {".mp3", ".flac", ".wav", ".aac", ".ogg", ".opus", ".m4a", ".wma"}
+            is_audio_hint = "://" not in source and Path(source).suffix.lower() in audio_exts
+            name = Path(source).name if "://" not in source else source
+            stem = Path(source).stem if "://" not in source else source
+            if is_audio_hint and self.engine._visualization is None:
+                self.audio_canvas.set_metadata(stem)
+                self.video_stack.setCurrentIndex(3)
+            else:
+                self.video_stack.setCurrentIndex(1)
             self.engine.bind_hwnd(int(self.video_surface.winId()))
             self.engine.load_media(source, auto_play=True)
-            name = Path(source).name if "://" not in source else source
             self.setWindowTitle(f"{name} - VideoKing")
             self.statusBar().showMessage(name)
 
@@ -1777,6 +1951,21 @@ class MainWindow(QMainWindow):
         if not self._is_seeking:
             self.seek_slider.setRange(0, max(0, length))
             self.seek_slider.setValue(max(0, pos))
+
+        if not self._is_pip and self.engine._current_source and self.video_stack.currentIndex() in (1, 3):
+            has_video = self.engine.get_video_track_count() > 0 or (self.engine._visualization is not None)
+            if has_video:
+                if self.video_stack.currentIndex() != 1:
+                    self.video_stack.setCurrentIndex(1)
+            elif length > 0 or playing:
+                meta = self.engine.get_media_metadata()
+                src = self.engine._current_source or ""
+                fallback_title = Path(src).stem if "://" not in src else src
+                title = meta.get("title") or fallback_title
+                parts = [p for p in (meta.get("artist", ""), meta.get("album", "")) if p]
+                self.audio_canvas.set_metadata(title, " — ".join(parts), meta.get("artwork_url", ""))
+                if self.video_stack.currentIndex() != 3:
+                    self.video_stack.setCurrentIndex(3)
 
         sub_active, sub_label = self._update_cc_button()
         if self._is_pip:
