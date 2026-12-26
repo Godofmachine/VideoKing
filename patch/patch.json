@@ -1,7 +1,7 @@
 {
   "target_version": "0.1.0",
   "patch_id": 1,
-  "sha256": "e7be34298203025e6be8f629d606956890fea2d57690494f6d7b9f32850db96c",
+  "sha256": "6a7cfe83033729d2ba840cce456d01a6980ab52f10cd048abd24d49c4afb5430",
   "url": "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/videoking-patch.zip",
   "notes": "1s frame cursor hide, live recording counter, advanced shortcuts, Help shortcuts dialog, and PiP resize cursors"
 }
