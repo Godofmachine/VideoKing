@@ -46,10 +46,7 @@ for:
 
   - matrix:
       only:
-        - image:
-  - Visual Studio 2022
-  - Ubuntu2204
-  - macOS-Sonoma
+        - image: Ubuntu2204
     install:
       - sh: |
           set -e
