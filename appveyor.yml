@@ -1,9 +1,6 @@
 version: 0.1.0.{build}
 
-image:
-  - Visual Studio 2022
-  - Ubuntu2204
-  - macOS-Sonoma
+image: Ubuntu2204
 
 skip_non_tags: true
 
