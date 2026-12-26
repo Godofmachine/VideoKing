@@ -54,23 +54,34 @@ begin
   NewVer := '{#SetupSetting("AppVersion")}';
   if GetInstalledVersion(InstalledVer) then
   begin
-    if StrToVersion(NewVer, VNew) and StrToVersion(InstalledVer, VOld) and (ComparePackedVersion(VNew, VOld) > 0) then
+    if StrToVersion(NewVer, VNew) and StrToVersion(InstalledVer, VOld) then
     begin
-      WizardForm.WelcomeLabel1.Caption := 'Update VideoKing (' + InstalledVer + ' -> ' + NewVer + ')';
-      WizardForm.WelcomeLabel2.Caption :=
-        'VideoKing ' + InstalledVer + ' is already installed on your computer.' + #13#10 + #13#10 +
-        'Continuing will update your existing installation to the newer VideoKing ' + NewVer +
-        ' (your settings and playlists will be kept).' + #13#10 + #13#10 +
-        'Click Next to choose or confirm your folder, or Cancel to exit Setup.';
-    end
-    else
-    begin
-      WizardForm.WelcomeLabel1.Caption := 'VideoKing ' + InstalledVer + ' Is Already Installed';
-      WizardForm.WelcomeLabel2.Caption :=
-        'VideoKing ' + InstalledVer + ' is already installed on your computer (this installer is version ' + NewVer + ').' + #13#10 + #13#10 +
-        'Continuing will reinstall/overwrite VideoKing ' + NewVer +
-        ' in your existing folder (your settings and playlists will be kept).' + #13#10 + #13#10 +
-        'Click Next to continue, or Cancel to exit Setup.';
+      if ComparePackedVersion(VNew, VOld) > 0 then
+      begin
+        WizardForm.WelcomeLabel1.Caption := 'Update VideoKing (' + InstalledVer + ' -> ' + NewVer + ')';
+        WizardForm.WelcomeLabel2.Caption :=
+          'VideoKing ' + InstalledVer + ' is already installed on your computer.' + #13#10 + #13#10 +
+          'Continuing will update your existing installation to the newer VideoKing ' + NewVer +
+          ' (your settings and playlists will be kept).' + #13#10 + #13#10 +
+          'Click Next to choose or confirm your folder, or Cancel to exit Setup.';
+      end
+      else if ComparePackedVersion(VNew, VOld) < 0 then
+      begin
+        WizardForm.WelcomeLabel1.Caption := 'Downgrade Warning (' + InstalledVer + ' -> ' + NewVer + ')';
+        WizardForm.WelcomeLabel2.Caption :=
+          'A newer version (VideoKing ' + InstalledVer + ') is already installed on your computer.' + #13#10 + #13#10 +
+          'This setup is an older/legacy version (' + NewVer + '). Continuing will downgrade your installation.' + #13#10 + #13#10 +
+          'Click Next to continue anyway, or Cancel to keep VideoKing ' + InstalledVer + '.';
+      end
+      else
+      begin
+        WizardForm.WelcomeLabel1.Caption := 'VideoKing ' + InstalledVer + ' Is Already Installed';
+        WizardForm.WelcomeLabel2.Caption :=
+          'VideoKing ' + InstalledVer + ' is already installed on your computer.' + #13#10 + #13#10 +
+          'Continuing will reinstall/repair VideoKing ' + NewVer +
+          ' in your existing folder (your settings and playlists will be kept).' + #13#10 + #13#10 +
+          'Click Next to continue, or Cancel to exit Setup.';
+      end;
     end;
   end;
 end;
