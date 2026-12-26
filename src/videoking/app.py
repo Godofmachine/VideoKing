@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 from PySide6.QtWidgets import QApplication
 
@@ -354,6 +355,9 @@ QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
 
 
 def main() -> int:
+    if sys.platform.startswith("linux"):
+        # Use X11/XWayland (xcb) so LibVLC set_xwindow() embeds cleanly and GNOME doesn't draw double Wayland titlebars
+        os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
     if not getattr(sys, "frozen", False):
         try:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("BlueKingStudios.VideoKing.1")
