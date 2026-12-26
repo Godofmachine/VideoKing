@@ -667,6 +667,10 @@ class MainWindow(QMainWindow):
         if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             QTimer.singleShot(600, self._maybe_show_welcome)
             QTimer.singleShot(4000, self._background_update_check)
+            self._bg_update_timer = QTimer(self)
+            self._bg_update_timer.setInterval(20 * 60 * 1000)
+            self._bg_update_timer.timeout.connect(self._background_update_check)
+            self._bg_update_timer.start()
 
         self._ui_timer = QTimer(self)
         self._ui_timer.setInterval(200)
@@ -2427,7 +2431,7 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         mgr.state_changed.connect(self._on_bg_update_state)
-        mgr.check_for_updates()
+        mgr.check_for_updates(force=(mgr.state in ("up_to_date", "error")))
 
     def _on_bg_update_state(self) -> None:
         mgr = get_update_manager()

@@ -1,7 +1,7 @@
 {
   "target_version": "0.1.0",
-  "patch_id": 4,
-  "sha256": "4a31828a67da0b75a171a822247e68da5dbf2ab2c53f162fd132642fc71b1e24",
+  "patch_id": 5,
+  "sha256": "86bb26f5e0a6529b9104296e820f9e8b5766288bb513a1f63fb61b51bf7009b0",
   "url": "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/videoking-patch.zip",
-  "notes": "Align menu bar and bottom controls left margins"
+  "notes": "Check for updates every 20 minutes while app is open"
 }
