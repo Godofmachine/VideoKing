@@ -794,7 +794,7 @@ class MainWindow(QMainWindow):
 
         # Left: Collapsible Playlist & Media Library Panel (with My Videos / Music / Pictures + Search)
         self.playlist_panel = QWidget()
-        self.playlist_panel.setMinimumWidth(240)
+        self.playlist_panel.setMinimumWidth(210)
         pl_layout = QVBoxLayout(self.playlist_panel)
         pl_layout.setContentsMargins(16, 8, 8, 8)
         pl_layout.setSpacing(6)
@@ -820,6 +820,9 @@ class MainWindow(QMainWindow):
         pl_layout.addLayout(quick_row)
 
         self.playlist_widget = QListWidget()
+        self.playlist_widget.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.playlist_widget.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.playlist_widget.setStyleSheet("QListWidget { font-size: 11px; } QListWidget::item { padding: 3px 6px; }")
         self.playlist_widget.itemDoubleClicked.connect(self._on_playlist_double_click)
         pl_layout.addWidget(self.playlist_widget, 1)
         self.splitter.addWidget(self.playlist_panel)
@@ -1623,11 +1626,15 @@ class MainWindow(QMainWindow):
                 if parsed:
                     for item_src, item_label in parsed:
                         self._playlist.append(item_src)
-                        self.playlist_widget.addItem(QListWidgetItem(item_label))
+                        it = QListWidgetItem(item_label)
+                        it.setToolTip(item_label)
+                        self.playlist_widget.addItem(it)
                     return
         self._playlist.append(source)
         label = Path(source).name if "://" not in source else source
-        self.playlist_widget.addItem(QListWidgetItem(label))
+        it = QListWidgetItem(label)
+        it.setToolTip(label)
+        self.playlist_widget.addItem(it)
 
     def _play_playlist_index(self, idx: int) -> None:
         if 0 <= idx < len(self._playlist):

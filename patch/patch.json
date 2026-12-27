@@ -1,7 +1,7 @@
 {
   "target_version": "0.1.0",
-  "patch_id": 8,
-  "sha256": "2f69d6ceb21337171b8ff480aa7724cd1193ffe6dcaeec2b658669bfddfa1301",
+  "patch_id": 9,
+  "sha256": "eb493da897b9b242af50a0fef2535ffef317f80a1d4149b3aab75ba0a349904e",
   "url": "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/videoking-patch.zip",
-  "notes": "Fix Videos/Music/Pictures playlist folder buttons (QStandardPaths + recursive scan + feedback)"
+  "notes": "Slim playlist items with right-ellipsis truncation and no horizontal scrollbar"
 }
