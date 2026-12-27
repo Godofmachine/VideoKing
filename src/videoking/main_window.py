@@ -796,7 +796,7 @@ class MainWindow(QMainWindow):
         self.playlist_panel = QWidget()
         self.playlist_panel.setMinimumWidth(240)
         pl_layout = QVBoxLayout(self.playlist_panel)
-        pl_layout.setContentsMargins(6, 6, 6, 6)
+        pl_layout.setContentsMargins(16, 8, 8, 8)
         pl_layout.setSpacing(6)
 
         pl_top = QHBoxLayout()

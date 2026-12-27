@@ -1,7 +1,7 @@
 {
   "target_version": "0.1.0",
-  "patch_id": 6,
-  "sha256": "19d5a578ddfa9a50a87ba6b60893c6528edf013de2ad9eec2e6a2f6277b6c822",
+  "patch_id": 7,
+  "sha256": "20f399b42ac04a22074a35811aa121a8a8c299dd113fd64d1fef4b9574bbce76",
   "url": "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/videoking-patch.zip",
-  "notes": "Clean audio cover screen + instant built-in Qt visualizations without restarting track"
+  "notes": "Align Playlist panel left margin with menu bar and controls"
 }
