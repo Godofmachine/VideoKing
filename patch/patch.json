@@ -1,7 +1,7 @@
 {
   "target_version": "0.1.0",
-  "patch_id": 7,
-  "sha256": "20f399b42ac04a22074a35811aa121a8a8c299dd113fd64d1fef4b9574bbce76",
+  "patch_id": 8,
+  "sha256": "2f69d6ceb21337171b8ff480aa7724cd1193ffe6dcaeec2b658669bfddfa1301",
   "url": "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/videoking-patch.zip",
-  "notes": "Align Playlist panel left margin with menu bar and controls"
+  "notes": "Fix Videos/Music/Pictures playlist folder buttons (QStandardPaths + recursive scan + feedback)"
 }

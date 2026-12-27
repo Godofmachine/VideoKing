@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, QStandardPaths, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
     QBrush,
@@ -2135,17 +2135,44 @@ class MainWindow(QMainWindow):
             item.setHidden(bool(q) and q not in item.text().lower())
 
     def _load_user_folder(self, folder_name: str) -> None:
-        folder = Path.home() / folder_name
+        std_map = {
+            "Videos": QStandardPaths.StandardLocation.MoviesLocation,
+            "Music": QStandardPaths.StandardLocation.MusicLocation,
+            "Pictures": QStandardPaths.StandardLocation.PicturesLocation,
+        }
+        loc = std_map.get(folder_name)
+        resolved = QStandardPaths.writableLocation(loc) if loc is not None else ""
+        folder = Path(resolved) if resolved and Path(resolved).is_dir() else (Path.home() / folder_name)
         if not folder.is_dir():
+            msg = f"{folder_name} folder not found"
+            self.show_osd(msg)
+            self.statusBar().showMessage(msg, 3000)
             return
-        exts = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".ts", ".mp3", ".flac", ".wav"}
-        files = [str(p) for p in sorted(folder.iterdir()) if p.is_file() and p.suffix.lower() in exts]
+        exts = {
+            ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".ts",
+            ".mp3", ".flac", ".wav", ".aac", ".ogg", ".opus", ".m4a", ".wma",
+        }
+        if folder_name == "Pictures":
+            exts |= {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+        files: list[str] = []
+        for p in sorted(folder.rglob("*")):
+            if p.is_file() and p.suffix.lower() in exts:
+                files.append(str(p))
+                if len(files) >= 500:
+                    break
         if not files:
-            self.statusBar().showMessage(f"No media files in {folder_name}", 2500)
+            msg = f"No media files in {folder.name}"
+            self.show_osd(msg)
+            self.statusBar().showMessage(msg, 3000)
             return
+        start_idx = len(self._playlist)
         for f in files:
             self._add_to_playlist(f)
-        self.statusBar().showMessage(f"Added {len(files)} items from {folder_name}", 3000)
+        msg = f"Added {len(files)} items from {folder.name}"
+        self.show_osd(msg)
+        self.statusBar().showMessage(msg, 3500)
+        if self._playlist_index == -1 and not self.engine.is_playing():
+            self._play_playlist_index(start_idx)
 
     def _toggle_advanced_controls(self, on: bool) -> None:
         self.advanced_bar.setVisible(on)
