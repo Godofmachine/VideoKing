@@ -1,7 +1,7 @@
 {
   "target_version": "0.1.0",
-  "patch_id": 5,
-  "sha256": "86bb26f5e0a6529b9104296e820f9e8b5766288bb513a1f63fb61b51bf7009b0",
+  "patch_id": 6,
+  "sha256": "19d5a578ddfa9a50a87ba6b60893c6528edf013de2ad9eec2e6a2f6277b6c822",
   "url": "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/videoking-patch.zip",
-  "notes": "Check for updates every 20 minutes while app is open"
+  "notes": "Clean audio cover screen + instant built-in Qt visualizations without restarting track"
 }

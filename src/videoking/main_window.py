@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import random
 import sys
@@ -285,18 +286,58 @@ class _IdleBrandCanvas(QWidget):
 
 
 class _AudioCoverCanvas(QWidget):
-    """VLC-inspired audio playback screen with album art (or disc emblem) & reflection."""
+    """Clean audio playback screen with album art (or icon) and built-in visualizations."""
 
     double_clicked = Signal()
     wheel_scrolled = Signal(int)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setStyleSheet("background-color: #050508;")
+        self.setStyleSheet("background-color: #000000;")
         self._title = ""
         self._subtitle = ""
         self._art_url = ""
         self._art_pixmap = None
+        self._vis_mode: Optional[str] = None
+        self._is_playing = False
+        self._phase = 0.0
+        self._bars = [0.15] * 40
+        self._peaks = [0.15] * 40
+        self._vis_timer = QTimer(self)
+        self._vis_timer.setInterval(33)
+        self._vis_timer.timeout.connect(self._step_vis)
+
+    def set_visualization(self, vis_key: Optional[str]) -> None:
+        self._vis_mode = vis_key
+        if vis_key:
+            if not self._vis_timer.isActive():
+                self._vis_timer.start()
+        else:
+            self._vis_timer.stop()
+        self.update()
+
+    def set_playing(self, playing: bool) -> None:
+        self._is_playing = playing
+
+    def _step_vis(self) -> None:
+        if self._is_playing:
+            self._phase += 0.14
+            for i in range(len(self._bars)):
+                target = 0.22 + 0.72 * abs(
+                    math.sin(self._phase * 1.3 + i * 0.37)
+                    * math.cos(self._phase * 0.7 - i * 0.19)
+                )
+                self._bars[i] = self._bars[i] * 0.55 + target * 0.45
+                if self._bars[i] >= self._peaks[i]:
+                    self._peaks[i] = self._bars[i]
+                else:
+                    self._peaks[i] = max(0.05, self._peaks[i] - 0.018)
+        else:
+            for i in range(len(self._bars)):
+                self._bars[i] = max(0.04, self._bars[i] * 0.85)
+                self._peaks[i] = max(0.04, self._peaks[i] * 0.90)
+        if self.isVisible():
+            self.update()
 
     def set_metadata(self, title: str, subtitle: str = "", artwork_url: str = "") -> None:
         if title == self._title and subtitle == self._subtitle and artwork_url == self._art_url:
@@ -333,31 +374,117 @@ class _AudioCoverCanvas(QWidget):
             return
         super().wheelEvent(event)
 
+    def _paint_visualizer(self, painter: QPainter) -> None:
+        w, h = float(self.width()), float(self.height())
+        mode = self._vis_mode or "spectrum"
+        if mode in ("spectrum", "spectrometer", "glspectrum"):
+            n = len(self._bars)
+            margin_x = max(24.0, w * 0.08)
+            usable_w = max(40.0, w - margin_x * 2)
+            slot = usable_w / n
+            bar_w = max(3.0, slot * 0.68)
+            base_y = h * (0.62 if mode == "glspectrum" else 0.78)
+            max_h = h * (0.42 if mode == "glspectrum" else 0.56)
+            for i, val in enumerate(self._bars):
+                bh = max(4.0, val * max_h)
+                x = margin_x + i * slot + (slot - bar_w) / 2.0
+                grad = QLinearGradient(x, base_y - bh, x, base_y)
+                grad.setColorAt(0.0, QColor("#fbbf24"))
+                grad.setColorAt(1.0, QColor("#ea580c"))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(grad))
+                painter.drawRoundedRect(QRectF(x, base_y - bh, bar_w, bh), 2.0, 2.0)
+                if mode == "glspectrum":
+                    rgrad = QLinearGradient(x, base_y + 4, x, base_y + 4 + bh * 0.35)
+                    rgrad.setColorAt(0.0, QColor(234, 88, 12, 85))
+                    rgrad.setColorAt(1.0, QColor(0, 0, 0, 0))
+                    painter.setBrush(QBrush(rgrad))
+                    painter.drawRoundedRect(QRectF(x, base_y + 4, bar_w, bh * 0.35), 2.0, 2.0)
+                else:
+                    py = base_y - self._peaks[i] * max_h - 4.0
+                    painter.setBrush(QColor("#fef3c7"))
+                    painter.drawRect(QRectF(x, py, bar_w, 2.5))
+        elif mode == "scope":
+            mid_y = h * 0.5
+            amp = h * 0.24 if self._is_playing else 4.0
+            for trace, color in ((0.0, QColor("#f59e0b")), (1.4, QColor(234, 88, 12, 130))):
+                path = QPainterPath()
+                steps = 120
+                for s in range(steps + 1):
+                    t = s / steps
+                    x = t * w
+                    y = mid_y + amp * math.sin(t * 14.0 + self._phase * 2.1 + trace) * math.cos(t * 5.0 - self._phase)
+                    if s == 0:
+                        path.moveTo(x, y)
+                    else:
+                        path.lineTo(x, y)
+                painter.setPen(QPen(color, 2.4))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(path)
+        elif mode == "vuMeter":
+            segs = 24
+            bar_h = 26.0
+            total_w = min(560.0, w * 0.72)
+            start_x = (w - total_w) / 2.0
+            seg_w = (total_w - (segs - 1) * 4.0) / segs
+            for ch, offset in (("L", -24.0), ("R", 16.0)):
+                lvl = self._bars[2 if ch == "L" else 9]
+                lit = int(round(lvl * segs))
+                y = h * 0.48 + offset
+                painter.setPen(QColor("#9ca3af"))
+                painter.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+                painter.drawText(QRectF(start_x - 24, y, 18, bar_h), Qt.AlignmentFlag.AlignCenter, ch)
+                for s in range(segs):
+                    sx = start_x + s * (seg_w + 4.0)
+                    col = QColor("#22c55e") if s < 15 else (QColor("#f59e0b") if s < 20 else QColor("#ef4444"))
+                    if s >= lit:
+                        col.setAlpha(40)
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(col)
+                    painter.drawRoundedRect(QRectF(sx, y, seg_w, bar_h), 3.0, 3.0)
+        else:  # goom / projectm aurora waves
+            for idx, (col, speed) in enumerate(
+                ((QColor(245, 158, 11, 180), 1.0), (QColor(234, 88, 12, 150), 1.4), (QColor(251, 191, 36, 120), 0.7))
+            ):
+                path = QPainterPath()
+                steps = 90
+                for s in range(steps + 1):
+                    t = s / steps
+                    x = t * w
+                    y = h * 0.52 + h * 0.20 * math.sin(t * 7.0 + self._phase * speed + idx * 1.3) * math.sin(t * math.pi)
+                    if s == 0:
+                        path.moveTo(x, y)
+                    else:
+                        path.lineTo(x, y)
+                painter.setPen(QPen(col, 3.2))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(path)
+
+        # Subtle track label in bottom-left
+        painter.setPen(QColor(236, 236, 241, 175))
+        painter.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
+        label = f"{self._title}  —  {self._subtitle}" if self._subtitle else (self._title or "Audio")
+        painter.drawText(QRectF(20, h - 36, w - 40, 24), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, label)
+
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        painter.fillRect(self.rect(), QColor("#050508"))
+        painter.fillRect(self.rect(), QColor("#000000"))
+
+        if self._vis_mode:
+            self._paint_visualizer(painter)
+            return
 
         cx = self.width() / 2.0
-        cy = self.height() / 2.0 - 34.0
-        size = 168.0
-        card_rect = QRectF(cx - size / 2.0, cy - size / 2.0, size, size)
-
-        # Subtle radial backdrop glow
-        glow = QLinearGradient(cx, cy - size, cx, cy + size)
-        glow.setColorAt(0.0, QColor(245, 158, 11, 24))
-        glow.setColorAt(1.0, QColor(5, 5, 8, 0))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(glow))
-        painter.drawEllipse(QPointF(cx, cy), size * 0.95, size * 0.95)
-
-        # Card surface
-        clip = QPainterPath()
-        clip.addRoundedRect(card_rect, 14.0, 14.0)
-        painter.save()
-        painter.setClipPath(clip)
+        cy = self.height() / 2.0 - 24.0
         if self._art_pixmap is not None:
+            size = 192.0
+            card_rect = QRectF(cx - size / 2.0, cy - size / 2.0, size, size)
+            clip = QPainterPath()
+            clip.addRoundedRect(card_rect, 10.0, 10.0)
+            painter.save()
+            painter.setClipPath(clip)
             scaled = self._art_pixmap.scaled(
                 int(size),
                 int(size),
@@ -367,65 +494,20 @@ class _AudioCoverCanvas(QWidget):
             sx = (scaled.width() - int(size)) // 2
             sy = (scaled.height() - int(size)) // 2
             painter.drawPixmap(card_rect.toRect(), scaled, QRect(sx, sy, int(size), int(size)))
+            painter.restore()
+            painter.setPen(QPen(QColor(255, 255, 255, 36), 1.0))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(card_rect, 10.0, 10.0)
+            text_y = card_rect.bottom() + 20.0
         else:
-            card_grad = QLinearGradient(card_rect.topLeft(), card_rect.bottomRight())
-            card_grad.setColorAt(0.0, QColor("#22232c"))
-            card_grad.setColorAt(1.0, QColor("#121218"))
-            painter.fillRect(card_rect, QBrush(card_grad))
+            pix = icon_video_king(112).pixmap(112, 112)
+            painter.drawPixmap(int(cx - 56), int(cy - 56), pix)
+            text_y = cy + 68.0
 
-            # Subtle silver disc behind emblem (VLC-style)
-            disc_center = QPointF(cx + 18.0, cy + 8.0)
-            disc_grad = QLinearGradient(cx - 40, cy - 50, cx + 70, cy + 60)
-            disc_grad.setColorAt(0.0, QColor("#e5e7eb"))
-            disc_grad.setColorAt(0.5, QColor("#9ca3af"))
-            disc_grad.setColorAt(1.0, QColor("#d1d5db"))
-            painter.setBrush(QBrush(disc_grad))
-            painter.drawEllipse(disc_center, 48.0, 48.0)
-            painter.setBrush(QColor("#17171f"))
-            painter.drawEllipse(disc_center, 13.0, 13.0)
-
-            # VideoKing gold crown emblem on the left
-            crown_cx = cx - 22.0
-            crown_cy = cy - 4.0
-            crown_poly = QPolygonF(
-                [
-                    QPointF(crown_cx - 32, crown_cy + 16),
-                    QPointF(crown_cx - 36, crown_cy - 12),
-                    QPointF(crown_cx - 16, crown_cy + 2),
-                    QPointF(crown_cx, crown_cy - 22),
-                    QPointF(crown_cx + 16, crown_cy + 2),
-                    QPointF(crown_cx + 36, crown_cy - 12),
-                    QPointF(crown_cx + 32, crown_cy + 16),
-                ]
-            )
-            gold = QLinearGradient(crown_cx, crown_cy - 24, crown_cx, crown_cy + 20)
-            gold.setColorAt(0.0, QColor("#fbbf24"))
-            gold.setColorAt(1.0, QColor("#ea580c"))
-            painter.setBrush(QBrush(gold))
-            painter.drawPolygon(crown_poly)
-            painter.drawRoundedRect(QRectF(crown_cx - 32, crown_cy + 18, 64, 7), 3.0, 3.0)
-        painter.restore()
-
-        # Subtle card hairline border
-        painter.setPen(QPen(QColor(255, 255, 255, 32), 1.0))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(card_rect, 14.0, 14.0)
-
-        # Subtle VLC-style reflection strip below card
-        refl_rect = QRectF(card_rect.left(), card_rect.bottom() + 4.0, size, 26.0)
-        refl_grad = QLinearGradient(refl_rect.topLeft(), refl_rect.bottomLeft())
-        refl_grad.setColorAt(0.0, QColor(255, 255, 255, 24))
-        refl_grad.setColorAt(1.0, QColor(5, 5, 8, 0))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(refl_grad))
-        painter.drawRoundedRect(refl_rect, 10.0, 10.0)
-
-        # Track title & artist/album
-        text_y = card_rect.bottom() + 36.0
-        painter.setPen(QColor("#f4f4f8"))
-        painter.setFont(QFont("Segoe UI", 14, QFont.Weight.DemiBold))
+        painter.setPen(QColor("#ececf1"))
+        painter.setFont(QFont("Segoe UI", 13, QFont.Weight.DemiBold))
         painter.drawText(
-            QRectF(24, text_y, self.width() - 48, 28),
+            QRectF(24, text_y, self.width() - 48, 26),
             Qt.AlignmentFlag.AlignCenter,
             self._title or "Audio Track",
         )
@@ -433,17 +515,10 @@ class _AudioCoverCanvas(QWidget):
             painter.setPen(QColor("#9ca3af"))
             painter.setFont(QFont("Segoe UI", 10))
             painter.drawText(
-                QRectF(24, text_y + 28, self.width() - 48, 22),
+                QRectF(24, text_y + 26, self.width() - 48, 22),
                 Qt.AlignmentFlag.AlignCenter,
                 self._subtitle,
             )
-        painter.setPen(QColor(156, 163, 175, 135))
-        painter.setFont(QFont("Segoe UI", 9))
-        painter.drawText(
-            QRectF(24, text_y + (52 if self._subtitle else 30), self.width() - 48, 20),
-            Qt.AlignmentFlag.AlignCenter,
-            "Audio Playback  •  Audio → Visualizations for spectrum",
-        )
 
 
 class _VlcVolumeRamp(QWidget):
@@ -1271,7 +1346,7 @@ class MainWindow(QMainWindow):
             ("3D spectrum", "glspectrum"),
         ):
             act = QAction(label, self, checkable=True, checked=(cur_vis == vkey))
-            act.triggered.connect(lambda _=False, vk=vkey, lb=label: (self.engine.set_visualization(vk), self.show_osd(f"Visualization: {lb}")))
+            act.triggered.connect(lambda _=False, vk=vkey, lb=label: self._set_visualization(vk, lb))
             vis_menu.addAction(act)
         self.audio_menu.addSeparator()
         self.audio_menu.addAction("Increase Volume", lambda: self._adjust_volume(5))
@@ -1281,6 +1356,11 @@ class MainWindow(QMainWindow):
         self._invert_wheel_act.setChecked(self._invert_wheel_volume)
         self._invert_wheel_act.toggled.connect(self._on_invert_wheel_toggled)
         self.audio_menu.addAction(self._invert_wheel_act)
+
+    def _set_visualization(self, vis_key: Optional[str], label: str) -> None:
+        self.engine.set_visualization(vis_key)
+        self.audio_canvas.set_visualization(vis_key)
+        self.show_osd(f"Visualization: {label}")
 
     def _populate_recent_menu(self) -> None:
         self.recent_menu.clear()
@@ -1575,7 +1655,7 @@ class MainWindow(QMainWindow):
             is_audio_hint = "://" not in source and Path(source).suffix.lower() in audio_exts
             name = Path(source).name if "://" not in source else source
             stem = Path(source).stem if "://" not in source else source
-            if is_audio_hint and self.engine._visualization is None:
+            if is_audio_hint:
                 self.audio_canvas.set_metadata(stem)
                 self.video_stack.setCurrentIndex(3)
             else:
@@ -1957,7 +2037,7 @@ class MainWindow(QMainWindow):
             self.seek_slider.setValue(max(0, pos))
 
         if not self._is_pip and self.engine._current_source and self.video_stack.currentIndex() in (1, 3):
-            has_video = self.engine.get_video_track_count() > 0 or (self.engine._visualization is not None)
+            has_video = self.engine.get_video_track_count() > 0
             if has_video:
                 if self.video_stack.currentIndex() != 1:
                     self.video_stack.setCurrentIndex(1)
@@ -1968,6 +2048,7 @@ class MainWindow(QMainWindow):
                 title = meta.get("title") or fallback_title
                 parts = [p for p in (meta.get("artist", ""), meta.get("album", "")) if p]
                 self.audio_canvas.set_metadata(title, " — ".join(parts), meta.get("artwork_url", ""))
+                self.audio_canvas.set_playing(playing)
                 if self.video_stack.currentIndex() != 3:
                     self.video_stack.setCurrentIndex(3)
 

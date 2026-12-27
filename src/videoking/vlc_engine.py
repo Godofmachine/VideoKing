@@ -129,12 +129,6 @@ class VLCEngine:
         if self._rotate_type:
             media.add_option(":video-filter=transform")
             media.add_option(f":transform-type={self._rotate_type}")
-        if self._visualization:
-            if self._visualization in ("spectrometer", "scope", "spectrum", "vuMeter"):
-                media.add_option(":audio-visual=visual")
-                media.add_option(f":effect-list={self._visualization}")
-            else:
-                media.add_option(f":audio-visual={self._visualization}")
         if sout_option:
             media.add_option(sout_option)
         self.player.set_media(media)
@@ -453,12 +447,6 @@ class VLCEngine:
     def set_visualization(self, vis_key: Optional[str]) -> None:
         """Set audio visualization ('spectrometer', 'scope', 'spectrum', 'vuMeter', 'goom', 'projectm', 'glspectrum', or None)."""
         self._visualization = vis_key
-        if self._current_source:
-            was_playing = self.is_playing()
-            pos = self.get_time_ms()
-            self.load_media(self._current_source, auto_play=was_playing)
-            if pos > 0:
-                self.seek_ms(pos)
 
     def get_video_track_count(self) -> int:
         try:
