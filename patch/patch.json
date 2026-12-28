@@ -1,7 +1,7 @@
 {
   "target_version": "0.1.0",
-  "patch_id": 9,
-  "sha256": "eb493da897b9b242af50a0fef2535ffef317f80a1d4149b3aab75ba0a349904e",
+  "patch_id": 10,
+  "sha256": "87513b07d8b24ad1eccbf28e831412a9692deef0bafa1521c488378511143268",
   "url": "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/videoking-patch.zip",
-  "notes": "Slim playlist items with right-ellipsis truncation and no horizontal scrollbar"
+  "notes": "Fix subtitle dialog QThread crash on repeated clicks and non-modal PiP freeze"
 }

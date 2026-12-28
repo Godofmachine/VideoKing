@@ -728,6 +728,7 @@ class MainWindow(QMainWindow):
         self._active_srt_path: Optional[str] = None
         self._autosync_worker: Optional[QThread] = None
         self._bg_update_worker: Optional[_CheckWorker] = None
+        self._subtitle_dlg = None
         self._bookmarks: list[tuple[str, int]] = []
         self._playlist: list[str] = []
         self._playlist_index: int = -1
@@ -2427,13 +2428,24 @@ class MainWindow(QMainWindow):
     def open_subtitle_dialog(self) -> None:
         from .subtitle_dialog import SubtitleDialog
 
+        if self._subtitle_dlg is not None and self._subtitle_dlg.isVisible():
+            self._subtitle_dlg.raise_()
+            self._subtitle_dlg.activateWindow()
+            return
+
         video_path = self.engine.current_source
         if video_path and "://" in video_path:
             video_path = None
-        dlg = SubtitleDialog(video_path=video_path, parent=self)
+        parent_win: QWidget = self.pip_window if self._is_pip else self
+        dlg = SubtitleDialog(video_path=video_path, parent=parent_win)
+        dlg.setWindowModality(Qt.WindowModality.NonModal)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         dlg.subtitle_downloaded.connect(self._load_subtitle_file)
-        dlg.setWindowModality(Qt.WindowModality.WindowModal)
-        dlg.exec()
+        dlg.destroyed.connect(lambda: setattr(self, "_subtitle_dlg", None))
+        self._subtitle_dlg = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
 
     def cycle_subtitle_or_download(self) -> None:
         tracks = self.engine.get_subtitle_tracks()

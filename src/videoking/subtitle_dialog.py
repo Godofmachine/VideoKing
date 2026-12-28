@@ -28,6 +28,28 @@ from .subtitle_service import (
 )
 
 
+_RETIRED_WORKERS: list[QThread] = []
+
+
+def _retire_worker(worker: Optional[QThread]) -> None:
+    """Keep a reference to a running QThread until it finishes so GC never destroys it mid-run."""
+    if worker is None:
+        return
+    try:
+        worker.finished_ok.disconnect()
+    except Exception:
+        pass
+    try:
+        worker.failed.disconnect()
+    except Exception:
+        pass
+    if worker.isRunning():
+        _RETIRED_WORKERS.append(worker)
+        worker.finished.connect(
+            lambda w=worker: _RETIRED_WORKERS.remove(w) if w in _RETIRED_WORKERS else None
+        )
+
+
 class _SearchWorker(QThread):
     finished_ok = Signal(list, list)
     failed = Signal(str)
@@ -165,6 +187,8 @@ class SubtitleDialog(QDialog):
             self.start_search()
 
     def start_search(self) -> None:
+        if self._search_worker is not None and self._search_worker.isRunning():
+            return
         query = self.query_input.text().strip()
         if not query and not self.video_path:
             self.status_label.setText("Please enter a movie or show title.")
@@ -176,6 +200,7 @@ class SubtitleDialog(QDialog):
         self.table.setRowCount(0)
 
         lang = str(self.lang_combo.currentData())
+        _retire_worker(self._search_worker)
         self._search_worker = _SearchWorker(
             self.service, query, lang, self.video_path, ""
         )
@@ -214,6 +239,8 @@ class SubtitleDialog(QDialog):
         self.status_label.setText(f"Search error: {err}")
 
     def start_download(self) -> None:
+        if self._download_worker is not None and self._download_worker.isRunning():
+            return
         row = self.table.currentRow()
         if row < 0 or row >= len(self._results):
             return
@@ -223,6 +250,7 @@ class SubtitleDialog(QDialog):
         self.search_btn.setEnabled(False)
         self.status_label.setText(f"Downloading '{chosen.title}'...")
 
+        _retire_worker(self._download_worker)
         self._download_worker = _DownloadWorker(
             self.service, chosen, self.video_path, ""
         )
@@ -241,3 +269,17 @@ class SubtitleDialog(QDialog):
         self.download_btn.setEnabled(True)
         self.search_btn.setEnabled(True)
         self.status_label.setText(f"Download failed: {err}")
+
+    def closeEvent(self, event) -> None:
+        _retire_worker(self._search_worker)
+        _retire_worker(self._download_worker)
+        self._search_worker = None
+        self._download_worker = None
+        super().closeEvent(event)
+
+    def reject(self) -> None:
+        _retire_worker(self._search_worker)
+        _retire_worker(self._download_worker)
+        self._search_worker = None
+        self._download_worker = None
+        super().reject()
