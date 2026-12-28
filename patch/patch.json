@@ -1,7 +1,7 @@
 {
   "target_version": "0.1.0",
-  "patch_id": 10,
-  "sha256": "87513b07d8b24ad1eccbf28e831412a9692deef0bafa1521c488378511143268",
+  "patch_id": 11,
+  "sha256": "766b1f96467b83b505e511a9c9baec49a7bc8647e188aa4ee5b41ef5093b7173",
   "url": "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/videoking-patch.zip",
-  "notes": "Fix subtitle dialog QThread crash on repeated clicks and non-modal PiP freeze"
+  "notes": "Fix race conditions & idempotency across workers, atomic config/downloads, and clean shutdown"
 }

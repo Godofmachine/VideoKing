@@ -36,6 +36,26 @@ from .cineking_service import (
 )
 
 
+_RETIRED_CK_WORKERS: list[QThread] = []
+
+
+def _retire_ck_worker(worker: Optional[QThread]) -> None:
+    if worker is None:
+        return
+    for sig_name in ("finished_ok", "failed"):
+        sig = getattr(worker, sig_name, None)
+        if sig is not None:
+            try:
+                sig.disconnect()
+            except Exception:
+                pass
+    if worker.isRunning():
+        _RETIRED_CK_WORKERS.append(worker)
+        worker.finished.connect(
+            lambda w=worker: _RETIRED_CK_WORKERS.remove(w) if w in _RETIRED_CK_WORKERS else None
+        )
+
+
 class _CineKingSearchWorker(QThread):
     finished_ok = Signal(list)
     failed = Signal(str)
@@ -244,6 +264,8 @@ class OpenMediaDialog(QDialog):
         layout.addLayout(btn_row)
 
     def search_cineking(self) -> None:
+        if self._ck_worker is not None and self._ck_worker.isRunning():
+            return
         q = self.ck_query.text().strip()
         mode = self.ck_mode.currentText()
         if q.startswith("http://") or q.startswith("https://"):
@@ -255,10 +277,21 @@ class OpenMediaDialog(QDialog):
         self.ck_search_btn.setEnabled(False)
         self.ck_status.setText("Searching Online Streams...")
         self.ck_list.clear()
+        _retire_ck_worker(self._ck_worker)
         self._ck_worker = _CineKingSearchWorker(self._cineking_service, q, mode)
         self._ck_worker.finished_ok.connect(self._on_ck_results)
         self._ck_worker.failed.connect(self._on_ck_error)
         self._ck_worker.start()
+
+    def closeEvent(self, event) -> None:
+        _retire_ck_worker(self._ck_worker)
+        self._ck_worker = None
+        super().closeEvent(event)
+
+    def reject(self) -> None:
+        _retire_ck_worker(self._ck_worker)
+        self._ck_worker = None
+        super().reject()
 
     def _on_ck_results(self, items: list) -> None:
         self.ck_search_btn.setEnabled(True)

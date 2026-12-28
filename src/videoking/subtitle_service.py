@@ -7,6 +7,7 @@ import json
 import os
 import re
 import struct
+import threading
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass
@@ -73,28 +74,36 @@ def load_api_key() -> str:
         return ""
 
 
+_CONFIG_LOCK = threading.RLock()
+
+
 def save_api_key(api_key: str) -> None:
     """Persist OpenSubtitles API key to ~/.floating_vlc/config.json."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    data = load_config()
-    data["opensubtitles_api_key"] = api_key.strip()
-    save_config(data)
+    with _CONFIG_LOCK:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        data = load_config()
+        data["opensubtitles_api_key"] = api_key.strip()
+        save_config(data)
 
 
 def load_config() -> dict:
     """Load ~/.floating_vlc/config.json safely."""
-    if not CONFIG_FILE.exists():
-        return {}
-    try:
-        return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    with _CONFIG_LOCK:
+        if not CONFIG_FILE.exists():
+            return {}
+        try:
+            return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
 
 
 def save_config(data: dict) -> None:
-    """Persist ~/.floating_vlc/config.json safely."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    """Persist ~/.floating_vlc/config.json atomically and thread-safely."""
+    with _CONFIG_LOCK:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = CONFIG_FILE.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        os.replace(tmp, CONFIG_FILE)
 
 
 def compute_opensubtitles_hash(file_path: str) -> Optional[str]:

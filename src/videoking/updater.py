@@ -319,11 +319,12 @@ class _DownloadWorker(QThread):
                 )
             )
             dest = Path(tempfile.gettempdir()) / f"VideoKingUpdate_{self.version}{ext}"
+            part = dest.with_name(dest.name + ".part")
             with requests.get(self.url, stream=True, timeout=30) as resp:
                 resp.raise_for_status()
                 total = int(resp.headers.get("Content-Length", 0) or 0)
                 downloaded = 0
-                with open(dest, "wb") as f:
+                with open(part, "wb") as f:
                     for chunk in resp.iter_content(chunk_size=65536):
                         if not chunk:
                             continue
@@ -331,6 +332,7 @@ class _DownloadWorker(QThread):
                         downloaded += len(chunk)
                         if total > 0:
                             self.progress.emit(min(100, int(downloaded * 100 / total)))
+            os.replace(part, dest)
             if self.hot_patch is not None:
                 apply_hot_patch_zip(dest, self.hot_patch)
             self.progress.emit(100)
@@ -353,6 +355,7 @@ class UpdateManager(QObject):
         self.status_text: str = "Ready to check for updates."
         self.installer_path: Optional[str] = None
         self._auto_launch: bool = True
+        self._launching: bool = False
         self._check_worker: Optional[_CheckWorker] = None
         self._dl_worker: Optional[_DownloadWorker] = None
         app = QApplication.instance()
@@ -451,7 +454,10 @@ class UpdateManager(QObject):
         self.state_changed.emit()
 
     def launch_installer_and_quit(self) -> None:
+        if self._launching:
+            return
         if self.info and self.info.is_hot_patch:
+            self._launching = True
             try:
                 cmd = (
                     [sys.executable, *sys.argv[1:]]
@@ -464,12 +470,14 @@ class UpdateManager(QObject):
                 subprocess.Popen(cmd, **kwargs)
                 QApplication.quit()
             except Exception as exc:
+                self._launching = False
                 self.state = "error"
                 self.status_text = f"Failed to restart app: {exc}"
                 self.state_changed.emit()
             return
         if not self.installer_path:
             return
+        self._launching = True
         try:
             subprocess.Popen(
                 [

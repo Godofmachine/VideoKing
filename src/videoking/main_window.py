@@ -2470,6 +2470,10 @@ class MainWindow(QMainWindow):
     def auto_sync_subtitles(self) -> None:
         from .autosync_service import auto_sync_subtitles as run_autosync, find_matching_srt
 
+        if self._autosync_worker is not None and self._autosync_worker.isRunning():
+            self.show_osd("Auto-Sync already running...")
+            return
+
         src = self.engine.current_source
         if not src or "://" in src:
             self.show_osd("Auto-Sync requires a local video file")
@@ -2852,6 +2856,15 @@ class MainWindow(QMainWindow):
         self._stop_web_embed()
         self._ui_timer.stop()
         self._fs_hover_timer.stop()
+        self._cursor_timer.stop()
+        self._rec_timer.stop()
+        if hasattr(self, "_bg_update_timer"):
+            self._bg_update_timer.stop()
+        if self._subtitle_dlg is not None:
+            self._subtitle_dlg.close()
+        if self._autosync_worker is not None and self._autosync_worker.isRunning():
+            self._autosync_worker.quit()
+            self._autosync_worker.wait(1500)
         self.fs_overlay.hide()
         self.seek_slider._tooltip.hide()
         self.osd.hide()
