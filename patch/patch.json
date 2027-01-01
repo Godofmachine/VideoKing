@@ -1,7 +1,7 @@
 {
   "target_version": "0.1.0",
-  "patch_id": 12,
-  "sha256": "1bc11bb756966805bd7733830f00bdb24061bc53c58f3378ad062ea85fd98485",
+  "patch_id": 13,
+  "sha256": "0118baf33852244220682f88cd27b4d8540bbf561edb61db19e043faf1019f61",
   "url": "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/videoking-patch.zip",
-  "notes": "Auto-recover playback at saved timestamp after hibernation/sleep or LibVLC Error"
+  "notes": "PiP X button pauses and minimizes MainWindow cleanly + add PiP volume slider"
 }

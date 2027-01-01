@@ -144,6 +144,7 @@ class PiPOverlay(QWidget):
     seek_requested = Signal(int)
     skip_requested = Signal(int)
     mute_clicked = Signal()
+    volume_changed = Signal(int)
     subtitle_cycle_clicked = Signal()
     expand_clicked = Signal()
     close_clicked = Signal()
@@ -262,6 +263,13 @@ class PiPOverlay(QWidget):
         self.mute_btn.setIcon(self._icon_vol)
         self.mute_btn.setIconSize(QSize(16, 16))
         self.mute_btn.setToolTip("Mute / Unmute (M)")
+        self.volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self.volume_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.volume_slider.setRange(0, 125)
+        self.volume_slider.setValue(80)
+        self.volume_slider.setFixedWidth(64)
+        self.volume_slider.setToolTip("Volume")
+        self.volume_slider.valueChanged.connect(self.volume_changed.emit)
         self.cc_btn = QPushButton("CC")
         self.cc_btn.setObjectName("pipCcBtn")
         self.cc_btn.setProperty("subActive", False)
@@ -295,8 +303,10 @@ class PiPOverlay(QWidget):
         self.expand_btn.clicked.connect(self.expand_clicked.emit)
         self.close_btn.clicked.connect(self.close_clicked.emit)
 
-        for btn in (self.back_btn, self.play_btn, self.fwd_btn, self.mute_btn, self.cc_btn):
+        for btn in (self.back_btn, self.play_btn, self.fwd_btn, self.mute_btn):
             btn_row.addWidget(btn)
+        btn_row.addWidget(self.volume_slider)
+        btn_row.addWidget(self.cc_btn)
         btn_row.addStretch(1)
         btn_row.addWidget(self.expand_btn)
         btn_row.addWidget(self.close_btn)
@@ -330,11 +340,16 @@ class PiPOverlay(QWidget):
         length_ms: int,
         is_playing: bool,
         is_muted: bool,
+        volume: int = 80,
         sub_active: bool = False,
         sub_label: str = "CC",
     ) -> None:
         self.play_btn.setIcon(self._icon_pause if is_playing else self._icon_play)
         self.mute_btn.setIcon(self._icon_muted if is_muted else self._icon_vol)
+        if not self.volume_slider.isSliderDown() and self.volume_slider.value() != volume:
+            self.volume_slider.blockSignals(True)
+            self.volume_slider.setValue(max(0, min(125, volume)))
+            self.volume_slider.blockSignals(False)
         self.time_label.setText(f"{format_time_ms(pos_ms)} / {format_time_ms(length_ms)}")
         if self.cc_btn.text() != sub_label or self.cc_btn.property("subActive") != sub_active:
             self.cc_btn.setText(sub_label)

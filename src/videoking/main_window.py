@@ -701,6 +701,7 @@ class MainWindow(QMainWindow):
         self.pip_window.overlay.seek_requested.connect(self.engine.seek_ms)
         self.pip_window.overlay.skip_requested.connect(self.engine.seek_relative_ms)
         self.pip_window.overlay.mute_clicked.connect(self.toggle_mute)
+        self.pip_window.overlay.volume_changed.connect(self._on_pip_volume_changed)
         self.pip_window.overlay.subtitle_cycle_clicked.connect(self.cycle_subtitle_or_download)
 
         self._is_pip = False
@@ -1873,6 +1874,11 @@ class MainWindow(QMainWindow):
         self.engine.set_volume(value)
         self.show_osd(f"Volume: {value}%")
 
+    def _on_pip_volume_changed(self, value: int) -> None:
+        self.engine.set_volume(value)
+        self.volume_ramp.set_volume(value)
+        self.show_osd(f"Volume: {value}%")
+
     def _show_time_osd(self) -> None:
         pos = self.engine.get_time_ms()
         length = self.engine.get_length_ms()
@@ -2076,7 +2082,13 @@ class MainWindow(QMainWindow):
         sub_active, sub_label = self._update_cc_button()
         if self._is_pip:
             self.pip_window.overlay.sync_state(
-                pos, length, playing, muted, sub_active=sub_active, sub_label=sub_label
+                pos,
+                length,
+                playing,
+                muted,
+                volume=self.engine.get_volume(),
+                sub_active=sub_active,
+                sub_label=sub_label,
             )
         if self.isFullScreen():
             self.fs_overlay.sync_state(
@@ -2731,18 +2743,19 @@ class MainWindow(QMainWindow):
         self._sync_chrome_visibility()
 
     def close_pip_silently(self) -> None:
-        """Close PiP and stop playback without bringing MainWindow over the user's current app."""
+        """Dismiss PiP, pause playback, and minimize MainWindow without stealing focus."""
         if not self._is_pip:
             return
         self._is_pip = False
         self._save_current_position()
-        self.engine.stop()
+        self.engine.pause()
         self.pip_window.hide_pip()
         self.pip_window.layout_box.removeWidget(self.video_surface)
         self.video_surface.clearMask()
         self.video_container_layout.addWidget(self.video_surface)
         self.engine.bind_hwnd(int(self.video_surface.winId()))
-        self.video_stack.setCurrentIndex(0)
+        self.video_stack.setCurrentIndex(0 if self.engine.current_source is None else 1)
+        self.showMinimized()
 
     def _reposition_fs_overlay(self) -> None:
         w = min(680, max(360, self.width() - 80))
