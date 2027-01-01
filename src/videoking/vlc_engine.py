@@ -119,7 +119,13 @@ class VLCEngine:
         self._bound_hwnd = win_id
         self._bind_window_to_player(self.player, win_id)
 
-    def load_media(self, source: str, auto_play: bool = True, sout_option: Optional[str] = None) -> None:
+    def load_media(
+        self,
+        source: str,
+        auto_play: bool = True,
+        sout_option: Optional[str] = None,
+        start_ms: int = 0,
+    ) -> None:
         """Load a local file path or network URL."""
         self._current_source = source
         is_disc = source.strip().lower().startswith(("dvd://", "bluray://"))
@@ -131,6 +137,8 @@ class VLCEngine:
             media.add_option(f":transform-type={self._rotate_type}")
         if sout_option:
             media.add_option(sout_option)
+        if start_ms > 0:
+            media.add_option(f":start-time={start_ms / 1000.0:.3f}")
         self.player.set_media(media)
         self.player.audio_set_volume(self._saved_volume)
         self.player.audio_set_mute(self._is_muted)
@@ -143,11 +151,29 @@ class VLCEngine:
     def pause(self) -> None:
         self.player.set_pause(1)
 
+    def reload_at_ms(self, pos_ms: int, auto_play: bool = True) -> None:
+        """Recreate LibVLC media/vout cleanly (e.g. after hibernation or Error) at pos_ms."""
+        if not self._current_source:
+            return
+        src = self._current_source
+        self.player.stop()
+        if self._bound_hwnd is not None:
+            self._bind_window_to_player(self.player, self._bound_hwnd)
+        self.load_media(src, auto_play=auto_play, start_ms=max(0, int(pos_ms)))
+
     def toggle_play(self) -> None:
         if self.player.is_playing():
             self.player.pause()
         else:
-            self.player.play()
+            state = self.get_state()
+            if self._current_source and state in (
+                vlc.State.Error,
+                vlc.State.Ended,
+                vlc.State.Stopped,
+            ):
+                self.reload_at_ms(self.get_time_ms(), auto_play=True)
+            else:
+                self.player.play()
 
     def next_frame(self) -> None:
         self.player.next_frame()

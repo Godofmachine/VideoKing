@@ -1,7 +1,7 @@
 {
   "target_version": "0.1.0",
-  "patch_id": 11,
-  "sha256": "766b1f96467b83b505e511a9c9baec49a7bc8647e188aa4ee5b41ef5093b7173",
+  "patch_id": 12,
+  "sha256": "1bc11bb756966805bd7733830f00bdb24061bc53c58f3378ad062ea85fd98485",
   "url": "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/videoking-patch.zip",
-  "notes": "Fix race conditions & idempotency across workers, atomic config/downloads, and clean shutdown"
+  "notes": "Auto-recover playback at saved timestamp after hibernation/sleep or LibVLC Error"
 }

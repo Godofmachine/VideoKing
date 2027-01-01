@@ -6,6 +6,7 @@ import math
 import os
 import random
 import sys
+import time
 import urllib.parse
 import webbrowser
 import xml.etree.ElementTree as ET
@@ -752,6 +753,8 @@ class MainWindow(QMainWindow):
         self._ui_timer.setInterval(200)
         self._ui_timer.timeout.connect(self._sync_ui)
         self._ui_timer.start()
+        self._last_tick_mono = time.monotonic()
+        self._woke_from_sleep = False
 
     # --- UI Construction (VLC Layout) ---
 
@@ -1849,6 +1852,11 @@ class MainWindow(QMainWindow):
         if self.engine.current_source is None and self._playlist:
             self._play_playlist_index(0)
             return
+        if self._woke_from_sleep and self.engine.current_source and not self.engine.is_playing():
+            self._woke_from_sleep = False
+            self.engine.reload_at_ms(self.engine.get_time_ms(), auto_play=True)
+            return
+        self._woke_from_sleep = False
         self.engine.toggle_play()
 
     def show_osd(self, text: str) -> None:
@@ -2020,6 +2028,11 @@ class MainWindow(QMainWindow):
         self.engine.seek_ms(self.seek_slider.value())
 
     def _sync_ui(self) -> None:
+        now_mono = time.monotonic()
+        if now_mono - self._last_tick_mono > 15.0 and self.engine.current_source:
+            self._woke_from_sleep = True
+        self._last_tick_mono = now_mono
+
         pos = self.engine.get_time_ms()
         length = self.engine.get_length_ms()
         playing = self.engine.is_playing()
