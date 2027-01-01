@@ -1,7 +1,7 @@
 {
   "target_version": "0.1.0",
-  "patch_id": 13,
-  "sha256": "0118baf33852244220682f88cd27b4d8540bbf561edb61db19e043faf1019f61",
+  "patch_id": 14,
+  "sha256": "f14334ee46c2d3b91b09922620b5939f67ae1ca2114c1134fb6202ed0a8c020e",
   "url": "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/videoking-patch.zip",
-  "notes": "PiP X button pauses and minimizes MainWindow cleanly + add PiP volume slider"
+  "notes": "PiP X button minimizes PiP window itself so it can be restored from taskbar"
 }

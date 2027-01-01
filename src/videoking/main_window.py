@@ -2743,19 +2743,12 @@ class MainWindow(QMainWindow):
         self._sync_chrome_visibility()
 
     def close_pip_silently(self) -> None:
-        """Dismiss PiP, pause playback, and minimize MainWindow without stealing focus."""
+        """Pause playback and minimize the PiP window itself so it can be restored from the taskbar."""
         if not self._is_pip:
             return
-        self._is_pip = False
         self._save_current_position()
         self.engine.pause()
-        self.pip_window.hide_pip()
-        self.pip_window.layout_box.removeWidget(self.video_surface)
-        self.video_surface.clearMask()
-        self.video_container_layout.addWidget(self.video_surface)
-        self.engine.bind_hwnd(int(self.video_surface.winId()))
-        self.video_stack.setCurrentIndex(0 if self.engine.current_source is None else 1)
-        self.showMinimized()
+        self.pip_window.minimize_pip()
 
     def _reposition_fs_overlay(self) -> None:
         w = min(680, max(360, self.width() - 80))

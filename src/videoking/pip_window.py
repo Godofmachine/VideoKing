@@ -707,6 +707,12 @@ class PiPWindow(QWidget):
         self._last_cursor_pos = QCursor.pos()
         self._hover_timer.start()
 
+    def minimize_pip(self) -> None:
+        self._hover_timer.stop()
+        self.overlay.hide()
+        self._update_cursor(QPoint(-1, -1), blank=False)
+        self.showMinimized()
+
     def hide_pip(self) -> None:
         self._hover_timer.stop()
         self.overlay.hide()
@@ -774,6 +780,12 @@ class PiPWindow(QWidget):
         elif event.type() == QEvent.Type.WindowActivate:
             if self.overlay.isVisible():
                 self.overlay.raise_()
+        elif event.type() == QEvent.Type.WindowStateChange:
+            if not self.isMinimized() and self.isVisible():
+                self._apply_rounded_corners()
+                self._reposition_overlay()
+                if not self._hover_timer.isActive():
+                    self._hover_timer.start()
         super().changeEvent(event)
 
     def moveEvent(self, event) -> None:
