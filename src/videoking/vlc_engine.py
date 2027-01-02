@@ -67,6 +67,8 @@ class VLCEngine:
         self._sub_color: int = 0xFFFFFF
         self._recording_path: Optional[str] = None
         self._visualization: Optional[str] = None
+        self._seeked_while_paused: bool = False
+        self._paused_seek_pos_ms: int = 0
 
         self.instance: vlc.Instance = self._create_instance()
         self.player: vlc.MediaPlayer = self._create_player(self.instance)
@@ -139,6 +141,7 @@ class VLCEngine:
             media.add_option(sout_option)
         if start_ms > 0:
             media.add_option(f":start-time={start_ms / 1000.0:.3f}")
+        self._seeked_while_paused = False
         self.player.set_media(media)
         self.player.audio_set_volume(self._saved_volume)
         self.player.audio_set_mute(self._is_muted)
@@ -160,6 +163,13 @@ class VLCEngine:
         if self._bound_hwnd is not None:
             self._bind_window_to_player(self.player, self._bound_hwnd)
         self.load_media(src, auto_play=auto_play, start_ms=max(0, int(pos_ms)))
+
+    def consume_paused_seek_resync(self) -> Optional[int]:
+        """Return target ms if a paused seek needs a post-play keyframe nudge, else None."""
+        if not self._seeked_while_paused:
+            return None
+        self._seeked_while_paused = False
+        return self._paused_seek_pos_ms
 
     def toggle_play(self) -> None:
         if self.player.is_playing():
@@ -197,6 +207,9 @@ class VLCEngine:
         length = self.get_length_ms()
         if length > 0:
             clamped = max(0, min(ms, length))
+            if not self.is_playing():
+                self._seeked_while_paused = True
+                self._paused_seek_pos_ms = clamped
             self.player.set_time(clamped)
 
     def seek_relative_ms(self, delta_ms: int) -> None:

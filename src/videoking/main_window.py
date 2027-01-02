@@ -1197,6 +1197,7 @@ class MainWindow(QMainWindow):
             rot_menu.addAction(label, lambda _=False, r=rot, lb=label: self._set_rotation(r, lb))
         video_menu.addSeparator()
         video_menu.addAction("Take Snapshot", self.take_snapshot, QKeySequence("Shift+S"))
+        video_menu.addAction("Resync Video Frame (Shift+V)", self.resync_video)
 
         # Subtitle
         self.sub_menu = menu_bar.addMenu("S&ubtitle")
@@ -1287,6 +1288,7 @@ class MainWindow(QMainWindow):
         self._bind_shortcut("Shift+L", self._cycle_repeat_mode)
         self._bind_shortcut("S", self.open_subtitle_dialog)
         self._bind_shortcut("V", self.cycle_subtitle_track)
+        self._bind_shortcut("Shift+V", self.resync_video)
         self._bind_shortcut("B", self.cycle_audio_track)
         self._bind_shortcut("A", self.cycle_aspect_ratio)
         self._bind_shortcut("C", self.cycle_crop)
@@ -1858,7 +1860,22 @@ class MainWindow(QMainWindow):
             self.engine.reload_at_ms(self.engine.get_time_ms(), auto_play=True)
             return
         self._woke_from_sleep = False
+        was_playing = self.engine.is_playing()
         self.engine.toggle_play()
+        if not was_playing:
+            resync_ms = self.engine.consume_paused_seek_resync()
+            if resync_ms is not None:
+                QTimer.singleShot(90, lambda ms=resync_ms: self._resync_after_paused_seek(ms))
+
+    def _resync_after_paused_seek(self, target_ms: int) -> None:
+        if self.engine.is_playing():
+            self.engine.seek_ms(target_ms)
+
+    def resync_video(self) -> None:
+        if not self.engine.current_source:
+            return
+        self.engine.reload_at_ms(self.engine.get_time_ms(), auto_play=True)
+        self.show_osd("Resyncing video...")
 
     def show_osd(self, text: str) -> None:
         anchor = self.pip_window if self._is_pip else self.centralWidget()
@@ -2025,7 +2042,8 @@ class MainWindow(QMainWindow):
             right_str = f"-{format_time_ms(max(0, length - pos_ms))}" if self._show_remaining_time else format_time_ms(length)
             self.time_total.setText(right_str)
         now = _time.monotonic()
-        if now - self._last_scrub_ts >= 0.08:
+        interval = 0.08 if self.engine.is_playing() else 0.18
+        if now - self._last_scrub_ts >= interval:
             self._last_scrub_ts = now
             self.engine.seek_ms(pos_ms)
 
@@ -2673,6 +2691,7 @@ class MainWindow(QMainWindow):
               <tr><td class="k">F / Double-Click</td><td>Toggle Fullscreen</td></tr>
               <tr><td class="k">Shift+P</td><td>Toggle Picture-in-Picture (PiP)</td></tr>
               <tr><td class="k">A / C / Z</td><td>Cycle Aspect Ratio / Crop / Zoom</td></tr>
+              <tr><td class="k">Shift+V</td><td>Resync Frozen Video Frame</td></tr>
               <tr><td class="k">L</td><td>Toggle Playlist</td></tr>
               <tr><td class="k">Ctrl+1 .. Ctrl+9</td><td>Open Recent Media</td></tr>
               <tr><td class="k">Esc</td><td>Exit Fullscreen / PiP</td></tr>

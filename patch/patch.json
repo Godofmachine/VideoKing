@@ -1,7 +1,7 @@
 {
   "target_version": "0.1.0",
-  "patch_id": 14,
-  "sha256": "f14334ee46c2d3b91b09922620b5939f67ae1ca2114c1134fb6202ed0a8c020e",
+  "patch_id": 15,
+  "sha256": "8d74b647bc6077fc76b87db65ea829bf0e47fad8c9e48d81183367d036e75f2f",
   "url": "https://raw.githubusercontent.com/Godofmachine/VideoKing/main/patch/videoking-patch.zip",
-  "notes": "PiP X button minimizes PiP window itself so it can be restored from taskbar"
+  "notes": "Fix paused-seek frame freeze on resume, throttle paused scrubbing, and add Shift+V Resync Video"
 }
